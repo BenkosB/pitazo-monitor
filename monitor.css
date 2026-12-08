@@ -1,0 +1,13 @@
+/* Pitazo Monitor — ajustes sobre el estilo de Pitazo (styles.css). */
+#tabs { grid-template-columns: repeat(4, 1fr); }
+body.sin-torneo #tabs { display: none; }
+body.sin-torneo main { padding-bottom: calc(24px + var(--seg-bot)); }
+.barra-estado { position: sticky; top: 0; z-index: 4; background: #0d2a4e; color: #cfe0f5; font-size: 12.5px; text-align: center; padding: 5px 10px; }
+.barra-estado::before { content: '● '; color: #5be37a; }
+.barra-estado.mal { background: #7a1f2b; color: #fff; }
+.barra-estado.mal::before { color: #ffb3a6; }
+.vivo-etq { text-align: center; font-size: 12px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: #ff7a5c; margin-bottom: 8px; }
+.marcador.chico { cursor: pointer; }
+.marcador.chico .goles { font-size: 56px; }
+.marcador.chico .reloj .t { font-size: 36px; }
+.codigo-in { text-align: center; font-family: var(--disp); font-weight: 800; font-size: 40px !important; letter-spacing: 6px; text-transform: uppercase; padding: 8px !important; }
