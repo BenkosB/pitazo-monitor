@@ -219,14 +219,16 @@
           else if (e.tipo === 'falta') f.faltas++;
         }
         if (e.tipo === 'gol' && e.asistencia) fila(e.asistencia, e.equipo).asistencias++;
-        // gol recibido: se carga al arquero que estaba en la cancha
-        if ((e.tipo === 'gol' || e.tipo === 'autogol') && e.arqueroRival) {
+        // gol recibido: se carga al arquero que estaba en la cancha en ese momento
+        if (e.tipo === 'gol' || e.tipo === 'autogol') {
           const contra = e.tipo === 'gol' ? otro(p, e.equipo) : e.equipo;
-          fila(e.arqueroRival, contra).recibidos++;
+          const arq = arqueroEnCancha(p, contra, e.abs || 0) || arqueroPorDefecto(t, contra);
+          if (arq) fila(arq, contra).recibidos++;
         }
       }
       for (const eq of [p.local, p.visita]) {
-        const arqs = arquerosDelPartido(p, eq);
+        let arqs = arquerosDelPartido(p, eq);
+        if (!arqs.length && arqueroPorDefecto(t, eq)) arqs = [arqueroPorDefecto(t, eq)];
         for (const a of arqs) fila(a, eq).pjArquero++;
         if (p.estado === 'finalizado' && arqs.length === 1 && m[otro(p, eq)] === 0) fila(arqs[0], eq).invictas++;
       }
@@ -236,6 +238,13 @@
       }
     }
     return s;
+  }
+
+  // Si en un partido no se eligió arquero, se usa el jugador marcado como arquero en la plantilla.
+  function arqueroPorDefecto(t, eq) {
+    const e = t.equipos.find(x => x.id === eq);
+    const a = e && (e.jugadores || []).find(j => j.arquero);
+    return a ? a.id : null;
   }
 
   function arquerosDelPartido(p, eq) {
@@ -350,19 +359,31 @@
     return tabla(t).slice(0, n).map(f => f.eq);
   }
 
-  // Genera la siguiente fase si corresponde. Devuelve los partidos nuevos.
+  // ¿Ya se puede armar la fase final? (todos los partidos de liga jugados y aún no hay fase final)
+  function puedeArmarFaseFinal(t) {
+    return ligaTerminada(t) && !hayFase(t, 'semi') && !hayFase(t, 'final') && clasificados(t).length >= 2;
+  }
+
+  // Semifinales (1.º vs 4.º y 2.º vs 3.º) o final directa: se arman cuando el organizador lo pide,
+  // porque el calendario puede seguir creciendo a mano.
+  function armarFaseFinal(t) {
+    const nuevos = [];
+    if (!puedeArmarFaseFinal(t)) return nuevos;
+    const cl = clasificados(t);
+    if (cl.length >= 4) {
+      nuevos.push(nuevoPartido('semi', 1, cl[0], cl[3]));
+      nuevos.push(nuevoPartido('semi', 2, cl[1], cl[2]));
+    } else {
+      nuevos.push(nuevoPartido('final', 1, cl[0], cl[1]));
+    }
+    t.partidos.push.apply(t.partidos, nuevos);
+    return nuevos;
+  }
+
+  // Después de las semifinales se arman solos la final y el tercer puesto.
   function avanzarFase(t) {
     const nuevos = [];
-    if (!ligaTerminada(t)) return nuevos;
-    const cl = clasificados(t);
-    if (!hayFase(t, 'semi') && !hayFase(t, 'final')) {
-      if (cl.length >= 4) {
-        nuevos.push(nuevoPartido('semi', 1, cl[0], cl[3]));
-        nuevos.push(nuevoPartido('semi', 2, cl[1], cl[2]));
-      } else if (cl.length >= 2) {
-        nuevos.push(nuevoPartido('final', 1, cl[0], cl[1]));
-      }
-    } else if (hayFase(t, 'semi') && !hayFase(t, 'final')) {
+    if (hayFase(t, 'semi') && !hayFase(t, 'final')) {
       const semis = t.partidos.filter(p => p.fase === 'semi').sort((a, b) => a.jornada - b.jornada);
       if (semis.length === 2 && semis.every(p => ganador(p))) {
         if (t.config.tercerPuesto) nuevos.push(nuevoPartido('tercero', 1, perdedor(semis[0]), perdedor(semis[1])));
@@ -371,6 +392,17 @@
     }
     t.partidos.push.apply(t.partidos, nuevos);
     return nuevos;
+  }
+
+  // Si quedan partidos de liga por jugar, la fase final que no ha empezado se quita
+  // (pudo armarse antes de tiempo). Devuelve cuántos partidos quitó.
+  function limpiarFaseFinal(t) {
+    const liga = t.partidos.filter(p => p.fase === 'liga');
+    if (!liga.length || ligaTerminada(t)) return 0;
+    const fin = t.partidos.filter(p => p.fase !== 'liga');
+    if (!fin.length || fin.some(p => p.estado !== 'pendiente')) return 0;
+    t.partidos = t.partidos.filter(p => p.fase === 'liga');
+    return fin.length;
   }
 
   function campeon(t) {
@@ -404,6 +436,7 @@
     duracionTiempo, absoluto, faltasAcumuladas, tiemposMuertos, ganador, perdedor, tabla,
     estadisticasJugadores, estadisticasEquipos, arqueroEnCancha, arquerosDelPartido,
     suspensiones, suspendidosPara, ligaTerminada, clasificados, avanzarFase, campeon,
+    puedeArmarFaseFinal, armarFaseFinal, limpiarFaseFinal, arqueroPorDefecto,
     esEliminatoria, inferioridades, buscarJugador
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

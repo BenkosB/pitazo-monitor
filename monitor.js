@@ -106,6 +106,7 @@
     d.equipos = Array.isArray(d.equipos) ? d.equipos.filter(e => e && typeof e.id === 'string') : [];
     for (const e of d.equipos) { e.nombre = String(e.nombre || ''); e.jugadores = Array.isArray(e.jugadores) ? e.jugadores.filter(j => j && typeof j.id === 'string') : []; for (const j of e.jugadores) { j.nombre = String(j.nombre || ''); j.numero = j.numero == null || j.numero === '' ? null : num(j.numero, null); } }
     d.partidos = Array.isArray(d.partidos) ? d.partidos.filter(p => p && typeof p.id === 'string' && RANGO[p.fase] !== undefined) : [];
+    d.partidos.forEach(p => { if (!p.estado) p.estado = 'pendiente'; });
     for (const p of d.partidos) {
       p.jornada = Math.round(num(p.jornada, 1));
       p.eventos = Array.isArray(p.eventos) ? p.eventos.filter(e => e && typeof e === 'object') : [];
@@ -116,6 +117,7 @@
       if (p.fecha && typeof p.fecha !== 'string') p.fecha = '';
       if (p.lugar) p.lugar = String(p.lugar);
     }
+    T.limpiarFaseFinal(d); // semifinales armadas antes de terminar todos contra todos (versiones anteriores)
     return d;
   }
 
@@ -168,9 +170,10 @@
     $estado.hidden = false;
     const hace = Math.round((Date.now() - ultimoOk) / 1000);
     if (error) { $estado.className = 'barra-estado mal'; $estado.textContent = error; return; }
-    $estado.className = 'barra-estado';
+    const vivo = t.partidos.some(p => p.estado === 'envivo');
+    $estado.className = 'barra-estado' + (vivo ? '' : ' quieto');
     const pub = ref ? Math.round(segundosDesdePublicacion()) : 0;
-    $estado.textContent = 'En vivo · último cambio hace ' + (pub < 60 ? pub + ' s' : pub < 3600 ? Math.round(pub / 60) + ' min' : Math.round(pub / 3600) + ' h') + (hace > 30 ? ' · revisado hace ' + hace + ' s' : '');
+    $estado.textContent = (vivo ? 'Partido en vivo · último cambio hace ' : 'Actualizado · último cambio hace ') + (pub < 60 ? pub + ' s' : pub < 3600 ? Math.round(pub / 60) + ' min' : Math.round(pub / 3600) + ' h') + (hace > 30 ? ' · revisado hace ' + hace + ' s' : '');
   }
 
   // Torneos seguidos (en este celular o navegador).
@@ -474,8 +477,9 @@
     } else if (sub === 'asistencias') {
       h += ranking(js.filter(s => s.asistencias > 0).sort((a, b) => b.asistencias - a.asistencias), 'asistencias', [['Asist.', s => s.asistencias, 'pts'], ['Goles', s => s.goles]]);
     } else if (sub === 'arqueros') {
-      const l = js.filter(s => s.pjArquero > 0).map(s => Object.assign({ prom: s.recibidos / s.pjArquero }, s)).sort((a, b) => a.prom - b.prom || b.pjArquero - a.pjArquero);
-      h += ranking(l, 'prom', [['PJ', s => s.pjArquero], ['GC', s => s.recibidos], ['Prom.', s => s.prom.toFixed(2), 'pts'], ['Invicto', s => s.invictas]]);
+      const l = js.filter(s => s.pjArquero > 0).map(s => Object.assign({ prom: s.recibidos / s.pjArquero }, s)).sort((a, b) => a.recibidos - b.recibidos || b.pjArquero - a.pjArquero || b.invictas - a.invictas);
+      h += ranking(l, 'recibidos', [['PJ', s => s.pjArquero], ['GC', s => s.recibidos, 'pts'], ['Prom.', s => s.prom.toFixed(1)], ['Invicto', s => s.invictas]]);
+      h += '<p class="nota">Valla menos vencida: primero el arquero al que menos goles le han hecho.</p>';
     } else if (sub === 'disciplina') {
       const susp = T.suspensiones(t);
       const l = js.filter(s => s.amarillas || s.rojas || s.faltas).map(s => Object.assign({ fpj: s.rojas * 3 + s.amarillas }, s)).sort((a, b) => b.fpj - a.fpj || b.faltas - a.faltas);
