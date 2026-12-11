@@ -126,6 +126,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--azul-2); ou
 .mini svg { width: 20px; height: 20px; }
 .mini.arq { font-family: var(--disp); font-weight: 800; font-size: 15px; width: 36px; height: 36px; border: 1.5px solid var(--linea); }
 .mini.arq.on { background: var(--naranja); color: #fff; border-color: var(--naranja); }
+body.sin-arquero .mini.arq { visibility: hidden; }
+.chip-dep { display: inline-flex; align-items: center; gap: 6px; }
+.ico-dep { stroke: currentColor; fill: none; flex: none; }
 .cuenta { font-size: 13px; color: var(--tinta-2); }
 .cuenta.mal { color: var(--rojo); font-weight: 700; }
 
@@ -154,7 +157,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--azul-2); ou
 .tabla-wrap { background: var(--papel); border: 1px solid var(--linea); border-radius: var(--radio); overflow-x: auto; }
 table.t { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.t th { font-family: var(--disp); font-weight: 700; font-size: 14px; text-transform: uppercase; color: var(--tinta-2); padding: 9px 5px; text-align: center; border-bottom: 2px solid var(--linea); position: sticky; top: 0; background: var(--papel); }
-table.t td { padding: 8px 5px; text-align: center; border-bottom: 1px solid var(--linea); font-variant-numeric: tabular-nums; }
+table.t td { white-space: nowrap; padding: 8px 5px; text-align: center; border-bottom: 1px solid var(--linea); font-variant-numeric: tabular-nums; }
 table.t td.izq, table.t th.izq { text-align: left; }
 table.t td.pts { font-family: var(--disp); font-weight: 800; font-size: 19px; color: var(--azul); }
 table.t .eqc { display: flex; align-items: center; gap: 7px; min-width: 120px; }

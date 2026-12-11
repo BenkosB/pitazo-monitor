@@ -1,48 +1,50 @@
-/* Pitazo — lógica del torneo de fútbol sala (sin interfaz).
-   Fixture todos contra todos, tabla con desempates, goleadores, arqueros,
-   disciplina y suspensiones, y fase final (semifinales, tercer puesto y final). */
+/* Pitazo — lógica de torneos multideporte (sin interfaz).
+   Calendario (todos contra todos a 1 o 2 vueltas, grupos, eliminación directa), marcadores por
+   deporte, tablas con desempates, estadísticas, disciplina y llaves de eliminación. */
 (function (global) {
   'use strict';
+
+  const D = (typeof module !== 'undefined' && module.exports) ? require('./deportes.js') : global.Deportes;
 
   function uid() {
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   }
 
-  // Reglas de juego del futsal (FIFA): 2 tiempos de 20 min de juego efectivo,
-  // 1 tiempo muerto por equipo y por tiempo, desde la 6.ª falta acumulada en un
-  // tiempo hay tiro libre directo sin barrera, expulsión = 2 min con uno menos.
-  function configDefecto() {
+  const ELIM = ['dieciseisavos', 'octavos', 'cuartos', 'semi', 'tercero', 'final'];
+  const RONDAS_POR_TAMANO = { 2: ['final'], 4: ['semi', 'final'], 8: ['cuartos', 'semi', 'final'],
+    16: ['octavos', 'cuartos', 'semi', 'final'], 32: ['dieciseisavos', 'octavos', 'cuartos', 'semi', 'final'] };
+
+  function configDefecto(deporte) { return D.configDe(deporte || 'futsal'); }
+
+  // Completa la configuración (torneos de versiones anteriores eran todos de fútbol sala).
+  function normalizar(t) {
+    if (!t.deporte) t.deporte = 'futsal';
+    t.config = Object.assign(configDefecto(t.deporte), t.config || {});
+    if (!t.config.puntos) t.config.puntos = configDefecto(t.deporte).puntos;
+    if (!t.llave) legadoLlave(t);
+    return t;
+  }
+
+  function nuevoTorneo(nombre, deporte) {
+    const dep = D.DEPORTES[deporte] ? deporte : 'futsal';
     return {
-      minutosTiempo: 20,
-      minutosProrroga: 5,
-      prorroga: true,            // en eliminación directa, si hay empate
-      faltasSinCastigo: 5,       // desde la 6.ª: tiro libre directo sin barrera
-      minutosInferioridad: 2,
-      amarillasSuspension: 3,    // cada N amarillas acumuladas = 1 fecha
-      fechasRoja: 1,
-      puntos: { g: 3, e: 1, p: 0 },
-      clasifican: 4,             // los mejores pasan a semifinal; el resto queda eliminado
-      tercerPuesto: true,
-      maxJugadores: 14           // 5 en pista + 9 suplentes
+      id: uid(), nombre: nombre || 'Torneo de ' + D.deporte(dep).corto.toLowerCase(), creado: Date.now(),
+      deporte: dep, config: configDefecto(dep), equipos: [], partidos: []
     };
   }
 
-  function nuevoTorneo(nombre) {
-    return {
-      id: uid(), nombre: nombre || 'Torneo de fútbol sala', creado: Date.now(),
-      config: configDefecto(), equipos: [], partidos: []
-    };
-  }
-
-  function nuevoPartido(fase, jornada, local, visita) {
-    return {
+  function nuevoPartido(fase, jornada, local, visita, grupo) {
+    const p = {
       id: uid(), fase: fase, jornada: jornada, local: local, visita: visita,
       estado: 'pendiente',
       reloj: { tiempo: 1, transcurrido: 0, corriendo: false, desde: null },
       eventos: [], arqueros: {}, mvp: null, penales: null, inicio: null, fin: null
     };
+    if (grupo) p.grupo = grupo;
+    return p;
   }
 
+  // ---------- Calendario ----------
   // Método del círculo: cada equipo juega una vez contra todos.
   function generarFixture(ids) {
     const lista = ids.slice();
@@ -55,7 +57,6 @@
       for (let i = 0; i < n / 2; i++) {
         const a = arr[i], b = arr[n - 1 - i];
         if (a === null || b === null) continue;
-        // alternar localía para que no siempre sea local el mismo
         const voltear = i === 0 ? (r % 2 === 1) : (i % 2 === 1);
         const par = voltear ? [b, a] : [a, b];
         rondas.push({ jornada: r + 1, local: par[0], visita: par[1] });
@@ -65,19 +66,108 @@
     return rondas;
   }
 
+  // Ida y vuelta: la segunda vuelta repite los cruces con la localía cambiada.
+  function fixtureVueltas(ids, vueltas) {
+    const ida = generarFixture(ids);
+    if (vueltas !== 2 || !ida.length) return ida;
+    const n = Math.max.apply(null, ida.map(x => x.jornada));
+    return ida.concat(ida.map(x => ({ jornada: x.jornada + n, local: x.visita, visita: x.local })));
+  }
+
+  const LETRAS = 'ABCDEFGH';
+  function nombresGrupos(t) { return LETRAS.slice(0, Math.max(1, Math.min(8, t.config.grupos || 2))).split(''); }
+
+  // Reparte los equipos en grupos al azar (o respeta los que ya tienen grupo válido si se pide).
+  function sortearGrupos(t, respetar) {
+    const g = nombresGrupos(t);
+    const libres = t.equipos.filter(e => !(respetar && g.indexOf(e.grupo) >= 0));
+    for (let i = libres.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const x = libres[i]; libres[i] = libres[j]; libres[j] = x; }
+    const cuenta = {}; g.forEach(x => { cuenta[x] = t.equipos.filter(e => respetar && e.grupo === x).length; });
+    for (const e of libres) {
+      const menor = g.slice().sort((a, b) => cuenta[a] - cuenta[b])[0];
+      e.grupo = menor; cuenta[menor]++;
+    }
+  }
+
+  // Crea los partidos según el formato. Devuelve un texto de error o null.
+  function generarCalendario(t, orden) {
+    const cfg = t.config;
+    const ids = (orden || t.equipos.map(e => e.id)).slice();
+    t.partidos = []; delete t.llave;
+    if (ids.length < 2) return 'Necesitas al menos 2 equipos.';
+    if (cfg.formato === 'eliminacion') {
+      crearLlave(t, ids);
+      return null;
+    }
+    if (cfg.formato === 'grupos') {
+      const g = nombresGrupos(t);
+      if (t.equipos.some(e => g.indexOf(e.grupo) < 0)) sortearGrupos(t, true);
+      for (const letra of g) {
+        const ids2 = ids.filter(id => { const e = t.equipos.find(x => x.id === id); return e && e.grupo === letra; });
+        if (ids2.length < 2) return 'El grupo ' + letra + ' necesita al menos 2 equipos.';
+        for (const f of fixtureVueltas(ids2, cfg.vueltas)) t.partidos.push(nuevoPartido('liga', f.jornada, f.local, f.visita, letra));
+      }
+      return null;
+    }
+    for (const f of fixtureVueltas(ids, cfg.vueltas)) t.partidos.push(nuevoPartido('liga', f.jornada, f.local, f.visita));
+    return null;
+  }
+
+  // ---------- Marcador por deporte ----------
   function otro(p, eq) { return eq === p.local ? p.visita : p.local; }
 
-  function marcador(p) {
+  // Sets de un partido de voleibol: [{ l, v, ganador }] (el último puede estar en juego).
+  function setsDe(p, cfg) {
+    cfg = cfg || {};
+    if (Array.isArray(p.setsManual) && p.setsManual.length) {
+      return p.setsManual.map(s => ({ l: s[0], v: s[1], ganador: s[0] > s[1] ? p.local : s[1] > s[0] ? p.visita : null }));
+    }
+    const sp = cfg.setsParaGanar || 2;
+    const out = [];
+    let cur = { l: 0, v: 0, ganador: null };
+    let gl = 0, gv = 0;
+    for (const e of p.eventos) {
+      if (e.tipo !== 'punto') continue;
+      if (gl >= sp || gv >= sp) break;
+      if (e.equipo === p.local) cur.l++; else cur.v++;
+      const decisivo = gl === sp - 1 && gv === sp - 1;
+      const meta = decisivo ? (cfg.puntosDecisivo || 15) : (cfg.puntosSet || 25);
+      if (Math.max(cur.l, cur.v) >= meta && Math.abs(cur.l - cur.v) >= 2) {
+        cur.ganador = cur.l > cur.v ? p.local : p.visita;
+        if (cur.ganador === p.local) gl++; else gv++;
+        out.push(cur);
+        cur = { l: 0, v: 0, ganador: null };
+      }
+    }
+    if ((cur.l || cur.v || !out.length) && gl < sp && gv < sp) out.push(cur);
+    return out;
+  }
+
+  // Marcador principal: goles, puntos o sets ganados.
+  function marcador(p, t) {
     const m = {}; m[p.local] = 0; m[p.visita] = 0;
+    const fam = t ? D.familia(t) : null;
+    if (fam === 'voleibol' || (!fam && (p.setsManual || p.eventos.some(e => e.tipo === 'punto')))) {
+      for (const s of setsDe(p, t ? t.config : null)) if (s.ganador) m[s.ganador]++;
+      return m;
+    }
     for (const e of p.eventos) {
       if (e.tipo === 'gol') m[e.equipo]++;
       else if (e.tipo === 'autogol') m[otro(p, e.equipo)]++;
+      else if (e.tipo === 'canasta') m[e.equipo] += (e.valor || 0);
     }
     return m;
   }
 
+  // Puntos totales de voleibol (para la relación de puntos).
+  function puntosVoley(p, t) {
+    const r = {}; r[p.local] = 0; r[p.visita] = 0;
+    for (const s of setsDe(p, t.config)) { r[p.local] += s.l; r[p.visita] += s.v; }
+    return r;
+  }
+
   function duracionTiempo(cfg, t) {
-    return (t <= 2 ? cfg.minutosTiempo : cfg.minutosProrroga) * 60;
+    return (t <= (cfg.periodos || 2) ? cfg.minutosTiempo : cfg.minutosProrroga) * 60;
   }
 
   // Segundos de juego transcurridos desde el inicio del partido.
@@ -87,33 +177,47 @@
     return s + seg;
   }
 
-  // Faltas acumuladas: se cuentan por tiempo; las del 2.º tiempo siguen en la prórroga.
-  function faltasAcumuladas(p, eq, tiempo) {
-    const cuenta = tiempo >= 2 ? (t) => t >= 2 : (t) => t === 1;
-    return p.eventos.filter(e => e.tipo === 'falta' && e.equipo === eq && cuenta(e.tiempo)).length;
+  // Faltas de equipo: por periodo; las del último periodo siguen contando en la prórroga
+  // (fútbol sala, microfútbol y baloncesto).
+  function faltasAcumuladas(p, eq, tiempo, cfg) {
+    const per = (cfg && cfg.periodos) || 2;
+    const base = Math.min(tiempo, per);
+    return p.eventos.filter(e => e.tipo === 'falta' && e.equipo === eq && Math.min(e.tiempo, per) === base).length;
   }
 
   function tiemposMuertos(p, eq, tiempo) {
     return p.eventos.filter(e => e.tipo === 'tiempomuerto' && e.equipo === eq && e.tiempo === tiempo).length;
   }
 
-  // Ganador en eliminación directa (marcador y, si hace falta, penales).
-  function ganador(p) {
+  // Tiempos muertos de baloncesto: usados y permitidos en el tramo actual (mitad o prórroga).
+  function tmBaloncesto(p, eq, tiempo, cfg) {
+    const per = cfg.periodos || 4;
+    const tms = p.eventos.filter(e => e.tipo === 'tiempomuerto' && e.equipo === eq);
+    if (per === 1) return { usados: tms.length, max: cfg.tmMitad1 || 0 };
+    if (tiempo > per) return { usados: tms.filter(e => e.tiempo === tiempo).length, max: cfg.tmProrroga || 0 };
+    const mitad = tiempo <= per / 2 ? 1 : 2;
+    return { usados: tms.filter(e => e.tiempo <= per && (e.tiempo <= per / 2 ? 1 : 2) === mitad).length,
+      max: mitad === 1 ? (cfg.tmMitad1 || 0) : (cfg.tmMitad2 || 0) };
+  }
+
+  // Ganador (marcador y, si hace falta, penales).
+  function ganador(p, t) {
     if (p.estado !== 'finalizado') return null;
-    const m = marcador(p);
+    const m = marcador(p, t);
     if (m[p.local] !== m[p.visita]) return m[p.local] > m[p.visita] ? p.local : p.visita;
     if (p.penales && p.penales[p.local] !== p.penales[p.visita]) {
       return p.penales[p.local] > p.penales[p.visita] ? p.local : p.visita;
     }
     return null;
   }
-  function perdedor(p) { const g = ganador(p); return g ? otro(p, g) : null; }
+  function perdedor(p, t) { const g = ganador(p, t); return g ? otro(p, g) : null; }
 
-  function finalizadosLiga(t) {
-    return t.partidos.filter(p => p.fase === 'liga' && p.estado === 'finalizado');
+  // ---------- Tablas ----------
+  function partidosLiga(t, grupo) {
+    return t.partidos.filter(p => p.fase === 'liga' && (!grupo || p.grupo === grupo));
   }
 
-  function puntosJuegoLimpio(t, eq, partidos) {
+  function puntosJuegoLimpio(eq, partidos) {
     let fp = 0;
     for (const p of partidos) {
       for (const e of p.eventos) {
@@ -126,58 +230,77 @@
   }
 
   function filaVacia(eq) {
-    return { eq: eq, pj: 0, pg: 0, pe: 0, pp: 0, gf: 0, gc: 0, dg: 0, pts: 0, fp: 0, forma: [] };
+    return { eq: eq, pj: 0, pg: 0, pe: 0, pp: 0, gf: 0, gc: 0, dg: 0, pts: 0, fp: 0, sg: 0, sp: 0, forma: [] };
   }
 
-  function sumar(filas, p, pts) {
-    const m = marcador(p);
+  function sumar(t, filas, p) {
+    const pts = t.config.puntos;
+    const fam = D.familia(t);
+    const m = marcador(p, t);
     const a = filas[p.local], b = filas[p.visita];
     if (!a || !b) return;
-    const ga = m[p.local], gb = m[p.visita];
     a.pj++; b.pj++;
+    if (fam === 'voleibol') {
+      const pv = puntosVoley(p, t);
+      a.gf += pv[p.local]; a.gc += pv[p.visita]; b.gf += pv[p.visita]; b.gc += pv[p.local];
+      a.sg += m[p.local]; a.sp += m[p.visita]; b.sg += m[p.visita]; b.sp += m[p.local];
+      const g = m[p.local] > m[p.visita] ? a : b, q = g === a ? b : a;
+      const decisivo = Math.min(m[p.local], m[p.visita]) === (t.config.setsParaGanar || 2) - 1;
+      g.pg++; q.pp++;
+      g.pts += decisivo ? (pts.g5 != null ? pts.g5 : 2) : pts.g;
+      q.pts += decisivo ? (pts.p5 != null ? pts.p5 : 1) : pts.p;
+      g.forma.push('G'); q.forma.push('P');
+      return;
+    }
+    const ga = m[p.local], gb = m[p.visita];
     a.gf += ga; a.gc += gb; b.gf += gb; b.gc += ga;
     if (ga > gb) { a.pg++; b.pp++; a.pts += pts.g; b.pts += pts.p; a.forma.push('G'); b.forma.push('P'); }
     else if (ga < gb) { b.pg++; a.pp++; b.pts += pts.g; a.pts += pts.p; b.forma.push('G'); a.forma.push('P'); }
     else { a.pe++; b.pe++; a.pts += pts.e; b.pts += pts.e; a.forma.push('E'); b.forma.push('E'); }
   }
 
-  // Tabla de posiciones. Desempate: puntos, diferencia de gol, goles a favor,
-  // resultado entre los empatados, juego limpio (menos puntos) y orden alfabético.
-  function tabla(t) {
-    const pts = t.config.puntos;
+  // Tabla de posiciones (de todo el torneo o de un grupo).
+  // Goles: puntos, diferencia, goles a favor, resultado entre ellos, juego limpio.
+  // Baloncesto: puntos, resultado entre ellos, diferencia, puntos a favor.
+  // Voleibol: partidos ganados, puntos, relación de sets, relación de puntos, resultado entre ellos.
+  function tabla(t, grupo) {
+    const fam = D.familia(t);
     const filas = {};
-    for (const e of t.equipos) filas[e.id] = filaVacia(e.id);
-    const jugados = finalizadosLiga(t).slice().sort((x, y) => (x.fin || 0) - (y.fin || 0));
-    for (const p of jugados) sumar(filas, p, pts);
+    for (const e of t.equipos) if (!grupo || e.grupo === grupo) filas[e.id] = filaVacia(e.id);
+    const jugados = partidosLiga(t, grupo).filter(p => p.estado === 'finalizado').sort((x, y) => (x.fin || 0) - (y.fin || 0));
+    for (const p of jugados) sumar(t, filas, p);
     for (const id in filas) {
       filas[id].dg = filas[id].gf - filas[id].gc;
-      filas[id].fp = puntosJuegoLimpio(t, id, jugados);
+      filas[id].fp = puntosJuegoLimpio(id, jugados);
       filas[id].forma = filas[id].forma.slice(-5);
     }
     const nombre = {};
     for (const e of t.equipos) nombre[e.id] = e.nombre || '';
-    const base = (x, y) => (y.pts - x.pts) || (y.dg - x.dg) || (y.gf - x.gf);
+    const razon = (a, b) => b === 0 ? (a > 0 ? Infinity : 0) : a / b;
+    const base = fam === 'voleibol'
+      ? (x, y) => (y.pg - x.pg) || (y.pts - x.pts) || (razon(y.sg, y.sp) - razon(x.sg, x.sp)) || (razon(y.gf, y.gc) - razon(x.gf, x.gc))
+      : fam === 'baloncesto'
+        ? (x, y) => (y.pts - x.pts)
+        : (x, y) => (y.pts - x.pts) || (y.dg - x.dg) || (y.gf - x.gf);
     const lista = Object.values(filas).sort(base);
-    // desempatar grupos con mismos puntos, DG y GF
     const salida = [];
     let i = 0;
     while (i < lista.length) {
       let j = i + 1;
       while (j < lista.length && base(lista[i], lista[j]) === 0) j++;
-      const grupo = lista.slice(i, j);
-      if (grupo.length > 1) {
-        const ids = grupo.map(f => f.eq);
+      const grupoE = lista.slice(i, j);
+      if (grupoE.length > 1) {
+        const ids = grupoE.map(f => f.eq);
         const mini = {};
         for (const id of ids) mini[id] = filaVacia(id);
-        for (const p of jugados) {
-          if (ids.indexOf(p.local) >= 0 && ids.indexOf(p.visita) >= 0) sumar(mini, p, pts);
-        }
+        for (const p of jugados) if (ids.indexOf(p.local) >= 0 && ids.indexOf(p.visita) >= 0) sumar(t, mini, p);
         for (const id of ids) mini[id].dg = mini[id].gf - mini[id].gc;
-        grupo.sort((x, y) =>
+        grupoE.sort((x, y) =>
           (mini[y.eq].pts - mini[x.eq].pts) || (mini[y.eq].dg - mini[x.eq].dg) ||
+          (fam === 'baloncesto' ? ((y.dg - x.dg) || (y.gf - x.gf)) : 0) ||
           (x.fp - y.fp) || nombre[x.eq].localeCompare(nombre[y.eq], 'es'));
       }
-      salida.push.apply(salida, grupo);
+      salida.push.apply(salida, grupoE);
       i = j;
     }
     salida.forEach((f, k) => { f.pos = k + 1; });
@@ -200,12 +323,14 @@
     const fila = (jid, eq) => {
       if (!s[jid]) {
         s[jid] = { id: jid, eq: eq, goles: 0, penales: 0, dobles: 0, autogoles: 0, asistencias: 0,
-          amarillas: 0, rojas: 0, faltas: 0, mvp: 0, pjArquero: 0, recibidos: 0, invictas: 0 };
+          amarillas: 0, rojas: 0, faltas: 0, mvp: 0, pjArquero: 0, recibidos: 0, invictas: 0,
+          puntos: 0, v1: 0, v2: 0, v3: 0 };
       }
       return s[jid];
     };
+    const fam = D.familia(t);
     for (const p of jugadas(t)) {
-      const m = marcador(p);
+      const m = marcador(p, t);
       for (const e of p.eventos) {
         if (e.jugador) {
           const f = fila(e.jugador, e.equipo);
@@ -213,24 +338,28 @@
             f.goles++;
             if (e.modo === 'penal') f.penales++;
             if (e.modo === 'doblepenal') f.dobles++;
+          } else if (e.tipo === 'canasta') {
+            f.puntos += e.valor || 0;
+            if (e.valor === 1) f.v1++; else if (e.valor === 2) f.v2++; else if (e.valor === 3) f.v3++;
           } else if (e.tipo === 'autogol') f.autogoles++;
           else if (e.tipo === 'amarilla') f.amarillas++;
           else if (e.tipo === 'roja') f.rojas++;
           else if (e.tipo === 'falta') f.faltas++;
         }
         if (e.tipo === 'gol' && e.asistencia) fila(e.asistencia, e.equipo).asistencias++;
-        // gol recibido: se carga al arquero que estaba en la cancha en ese momento
-        if (e.tipo === 'gol' || e.tipo === 'autogol') {
+        if (fam === 'goles' && (e.tipo === 'gol' || e.tipo === 'autogol')) {
           const contra = e.tipo === 'gol' ? otro(p, e.equipo) : e.equipo;
           const arq = arqueroEnCancha(p, contra, e.abs || 0) || arqueroPorDefecto(t, contra);
           if (arq) fila(arq, contra).recibidos++;
         }
       }
-      for (const eq of [p.local, p.visita]) {
-        let arqs = arquerosDelPartido(p, eq);
-        if (!arqs.length && arqueroPorDefecto(t, eq)) arqs = [arqueroPorDefecto(t, eq)];
-        for (const a of arqs) fila(a, eq).pjArquero++;
-        if (p.estado === 'finalizado' && arqs.length === 1 && m[otro(p, eq)] === 0) fila(arqs[0], eq).invictas++;
+      if (fam === 'goles') {
+        for (const eq of [p.local, p.visita]) {
+          let arqs = arquerosDelPartido(p, eq);
+          if (!arqs.length && arqueroPorDefecto(t, eq)) arqs = [arqueroPorDefecto(t, eq)];
+          for (const a of arqs) fila(a, eq).pjArquero++;
+          if (p.estado === 'finalizado' && arqs.length === 1 && m[otro(p, eq)] === 0) fila(arqs[0], eq).invictas++;
+        }
       }
       if (p.estado === 'finalizado' && p.mvp) {
         const b = buscarJugador(t, p.mvp);
@@ -273,7 +402,7 @@
   // Las amarillas de un partido donde el jugador terminó expulsado no se acumulan.
   function suspensiones(t) {
     const cfg = t.config;
-    const res = {}; // jid -> { pendientes, cumplidas: [pid], amarillasAcum, motivo }
+    const res = {};
     for (const eq of t.equipos) {
       const jugados = partidosDelEquipo(t, eq.id).filter(p => p.estado === 'finalizado')
         .sort((a, b) => (a.fin || 0) - (b.fin || 0));
@@ -284,7 +413,7 @@
           const ev = p.eventos.filter(e => e.jugador === j.id);
           const rojas = ev.filter(e => e.tipo === 'roja').length;
           const amar = ev.filter(e => e.tipo === 'amarilla').length;
-          if (rojas) { r.pendientes += cfg.fechasRoja * rojas; r.motivo = 'tarjeta roja'; }
+          if (rojas) { r.pendientes += (cfg.fechasRoja || 0) * rojas; r.motivo = 'tarjeta roja'; }
           else if (amar) {
             r.amarillasAcum += amar;
             while (cfg.amarillasSuspension > 0 && r.amarillasAcum >= cfg.amarillasSuspension) {
@@ -301,7 +430,6 @@
   }
 
   function suspendidosPara(t, p) {
-    // jugadores que deben cumplir fecha en este partido (si aún no se ha jugado)
     if (p.estado === 'finalizado') return [];
     const s = suspensiones(t);
     const out = [];
@@ -317,12 +445,13 @@
 
   function estadisticasEquipos(t) {
     const r = {};
+    const per = t.config.periodos || 2;
     for (const e of t.equipos) {
       r[e.id] = { eq: e.id, pj: 0, gf: 0, gc: 0, gf1: 0, gf2: 0, gfP: 0, faltas: 0, amarillas: 0, rojas: 0,
         tiemposMuertos: 0, invicto: 0 };
     }
     for (const p of t.partidos.filter(x => x.estado === 'finalizado')) {
-      const m = marcador(p);
+      const m = marcador(p, t);
       for (const eq of [p.local, p.visita]) {
         if (!r[eq]) continue;
         r[eq].pj++; r[eq].gf += m[eq]; r[eq].gc += m[otro(p, eq)];
@@ -333,7 +462,7 @@
         if (e.tipo === 'gol' || e.tipo === 'autogol') {
           if (e.tipo === 'autogol') eq = otro(p, e.equipo);
           if (!r[eq]) continue;
-          if (e.tiempo === 1) r[eq].gf1++; else if (e.tiempo === 2) r[eq].gf2++; else r[eq].gfP++;
+          if (e.tiempo > per) r[eq].gfP++; else if (e.tiempo <= per / 2) r[eq].gf1++; else r[eq].gf2++;
           continue;
         }
         if (!r[eq]) continue;
@@ -346,77 +475,152 @@
     return r;
   }
 
-  // ---------- Fases ----------
+  // ---------- Fase final y llaves ----------
   function ligaTerminada(t) {
     const liga = t.partidos.filter(p => p.fase === 'liga');
     return liga.length > 0 && liga.every(p => p.estado === 'finalizado');
   }
 
   function hayFase(t, fase) { return t.partidos.some(p => p.fase === fase); }
+  function esEliminatoria(p) { return p.fase !== 'liga'; }
+
+  // Posiciones de los cabezas de serie en una llave de tamaño S (1 y 2 solo se cruzan en la final).
+  function ordenSiembra(S) {
+    let o = [1];
+    while (o.length < S) {
+      const n = o.length * 2;
+      o = o.reduce((acc, x) => acc.concat([x, n + 1 - x]), []);
+    }
+    return o;
+  }
+
+  function potenciaDe2(n) { let s = 2; while (s < n) s *= 2; return Math.min(s, 32); }
+
+  // Crea la llave con los equipos en orden de siembra (los mejores primero). Con equipos que
+  // no completan la llave, los mejores pasan directo a la siguiente ronda.
+  function crearLlave(t, siembra, primera) {
+    if (!primera) {
+      const S = potenciaDe2(siembra.length);
+      const pos = ordenSiembra(S);
+      primera = [];
+      for (let i = 0; i < S; i += 2) primera.push([siembra[pos[i] - 1] || null, siembra[pos[i + 1] - 1] || null]);
+    }
+    t.llave = { rondas: RONDAS_POR_TAMANO[primera.length * 2], primera: primera };
+    return avanzarFase(t);
+  }
+
+  // Clasificados de liga o de grupos y cómo se cruzan en la primera ronda.
+  function cruces(t) {
+    const cfg = t.config;
+    if (cfg.formato === 'grupos') {
+      const g = nombresGrupos(t);
+      const k = Math.max(1, cfg.pasanPorGrupo || 2);
+      const tb = {}; g.forEach(x => { tb[x] = tabla(t, x).map(f => f.eq); });
+      const q = (letra, pos) => tb[letra][pos - 1] || null;
+      if (k === 2) {
+        const a = [], b = [];
+        for (let i = 0; i < g.length; i += 2) {
+          const x = g[i], y = g[i + 1] || g[i];
+          a.push([q(x, 1), q(y, 2)]); b.push([q(y, 1), q(x, 2)]);
+        }
+        return { primera: a.concat(b) };
+      }
+      if (k === 4 && g.length === 2) {
+        return { primera: [[q('A', 1), q('B', 4)], [q('B', 2), q('A', 3)], [q('B', 1), q('A', 4)], [q('A', 2), q('B', 3)]] };
+      }
+      // otros casos: primeros de grupo como mejores cabezas de serie, luego segundos, etc.
+      const siembra = [];
+      for (let pos = 1; pos <= k; pos++) for (const x of g) if (q(x, pos)) siembra.push(q(x, pos));
+      return { siembra: siembra };
+    }
+    const n = Math.min(cfg.clasifican || 0, t.equipos.length);
+    return { siembra: tabla(t).slice(0, n).map(f => f.eq) };
+  }
 
   function clasificados(t) {
-    const n = Math.min(t.config.clasifican, t.equipos.length);
-    return tabla(t).slice(0, n).map(f => f.eq);
+    const c = cruces(t);
+    if (c.siembra) return c.siembra;
+    return c.primera.reduce((a, par) => a.concat(par), []).filter(Boolean);
   }
 
-  // ¿Ya se puede armar la fase final? (todos los partidos de liga jugados y aún no hay fase final)
   function puedeArmarFaseFinal(t) {
-    return ligaTerminada(t) && !hayFase(t, 'semi') && !hayFase(t, 'final') && clasificados(t).length >= 2;
+    const cfg = t.config;
+    if (cfg.formato === 'eliminacion') return false;
+    if (cfg.formato !== 'grupos' && (cfg.clasifican || 0) < 2) return false;
+    return ligaTerminada(t) && !t.llave && !t.partidos.some(p => esEliminatoria(p)) && clasificados(t).length >= 2;
   }
 
-  // Semifinales (1.º vs 4.º y 2.º vs 3.º) o final directa: se arman cuando el organizador lo pide,
-  // porque el calendario puede seguir creciendo a mano.
+  // Arma la fase final cuando el organizador lo pide.
   function armarFaseFinal(t) {
-    const nuevos = [];
-    if (!puedeArmarFaseFinal(t)) return nuevos;
-    const cl = clasificados(t);
-    if (cl.length >= 4) {
-      nuevos.push(nuevoPartido('semi', 1, cl[0], cl[3]));
-      nuevos.push(nuevoPartido('semi', 2, cl[1], cl[2]));
-    } else {
-      nuevos.push(nuevoPartido('final', 1, cl[0], cl[1]));
-    }
-    t.partidos.push.apply(t.partidos, nuevos);
-    return nuevos;
+    if (!puedeArmarFaseFinal(t)) return [];
+    const c = cruces(t);
+    return c.primera ? crearLlave(t, null, c.primera) : crearLlave(t, c.siembra);
   }
 
-  // Después de las semifinales se arman solos la final y el tercer puesto.
+  // Avanza la llave: crea los partidos cuyos dos equipos ya se conocen (y el tercer puesto).
   function avanzarFase(t) {
     const nuevos = [];
-    if (hayFase(t, 'semi') && !hayFase(t, 'final')) {
-      const semis = t.partidos.filter(p => p.fase === 'semi').sort((a, b) => a.jornada - b.jornada);
-      if (semis.length === 2 && semis.every(p => ganador(p))) {
-        if (t.config.tercerPuesto) nuevos.push(nuevoPartido('tercero', 1, perdedor(semis[0]), perdedor(semis[1])));
-        nuevos.push(nuevoPartido('final', 1, ganador(semis[0]), ganador(semis[1])));
+    if (!t.llave) return nuevos;
+    const R = t.llave.rondas || [];
+    let pares = t.llave.primera;
+    let perdSemi = [];
+    for (let r = 0; r < R.length; r++) {
+      const fase = R[r];
+      const gan = [];
+      pares.forEach((par, k) => {
+        const slot = k + 1;
+        const a = par[0], b = par[1];
+        if (a === undefined || b === undefined) { gan.push(undefined); return; }
+        if (a === null && b === null) { gan.push(null); return; }
+        if (b === null) { gan.push(a); return; }
+        if (a === null) { gan.push(b); return; }
+        let p = t.partidos.find(x => x.fase === fase && x.jornada === slot);
+        if (!p) { p = nuevoPartido(fase, slot, a, b); t.partidos.push(p); nuevos.push(p); }
+        const g = ganador(p, t);
+        gan.push(g || undefined);
+        if (fase === 'semi') perdSemi.push(g ? perdedor(p, t) : undefined);
+      });
+      if (fase === 'semi' && t.config.tercerPuesto && perdSemi.length === 2 && perdSemi.every(x => x) && !hayFase(t, 'tercero')) {
+        const p = nuevoPartido('tercero', 1, perdSemi[0], perdSemi[1]); t.partidos.push(p); nuevos.push(p);
       }
+      const sig = [];
+      for (let i = 0; i < gan.length; i += 2) sig.push([gan[i], gan[i + 1]]);
+      pares = sig;
     }
-    t.partidos.push.apply(t.partidos, nuevos);
     return nuevos;
   }
 
-  // Si quedan partidos de liga por jugar, la fase final que no ha empezado se quita
-  // (pudo armarse antes de tiempo). Devuelve cuántos partidos quitó.
+  // Torneos de versiones anteriores: semifinales y final sin llave guardada.
+  function legadoLlave(t) {
+    const semis = t.partidos.filter(p => p.fase === 'semi').sort((a, b) => a.jornada - b.jornada);
+    const fin = t.partidos.find(p => p.fase === 'final');
+    if (semis.length === 2) t.llave = { rondas: ['semi', 'final'], primera: semis.map(p => [p.local, p.visita]) };
+    else if (fin && !semis.length) t.llave = { rondas: ['final'], primera: [[fin.local, fin.visita]] };
+  }
+
+  // Si quedan partidos de liga por jugar, la fase final que no ha empezado se quita.
   function limpiarFaseFinal(t) {
+    if (t.config && t.config.formato === 'eliminacion') return 0;
     const liga = t.partidos.filter(p => p.fase === 'liga');
     if (!liga.length || ligaTerminada(t)) return 0;
     const fin = t.partidos.filter(p => p.fase !== 'liga');
-    if (!fin.length || fin.some(p => p.estado !== 'pendiente')) return 0;
+    if (fin.some(p => p.estado !== 'pendiente')) return 0;
+    if (!fin.length && !t.llave) return 0;
     t.partidos = t.partidos.filter(p => p.fase === 'liga');
-    return fin.length;
+    delete t.llave;
+    return fin.length || 1;
   }
 
   function campeon(t) {
     const f = t.partidos.find(p => p.fase === 'final');
-    return f ? ganador(f) : null;
+    return f ? ganador(f, t) : null;
   }
 
-  // ¿El partido necesita prórroga o penales para definir?
-  function esEliminatoria(p) { return p.fase !== 'liga'; }
-
-  // Expulsiones activas: el equipo juega con uno menos durante N minutos de juego,
+  // Expulsiones activas en fútbol sala: el equipo juega con uno menos durante N minutos,
   // salvo que el rival le marque un gol antes.
   function inferioridades(cfg, p, absAhora) {
-    const lim = (cfg.minutosInferioridad || 2) * 60;
+    if (!cfg.minutosInferioridad) return [];
+    const lim = cfg.minutosInferioridad * 60;
     const activas = [];
     for (const e of p.eventos) {
       if (e.tipo !== 'roja') continue;
@@ -432,11 +636,11 @@
   }
 
   const api = {
-    uid, configDefecto, nuevoTorneo, nuevoPartido, generarFixture, marcador, otro,
-    duracionTiempo, absoluto, faltasAcumuladas, tiemposMuertos, ganador, perdedor, tabla,
-    estadisticasJugadores, estadisticasEquipos, arqueroEnCancha, arquerosDelPartido,
-    suspensiones, suspendidosPara, ligaTerminada, clasificados, avanzarFase, campeon,
-    puedeArmarFaseFinal, armarFaseFinal, limpiarFaseFinal, arqueroPorDefecto,
+    uid, ELIM, configDefecto, normalizar, nuevoTorneo, nuevoPartido, generarFixture, fixtureVueltas, generarCalendario,
+    nombresGrupos, sortearGrupos, marcador, setsDe, puntosVoley, otro, duracionTiempo, absoluto, faltasAcumuladas,
+    tiemposMuertos, tmBaloncesto, ganador, perdedor, tabla, estadisticasJugadores, estadisticasEquipos, arqueroEnCancha,
+    arquerosDelPartido, suspensiones, suspendidosPara, ligaTerminada, clasificados, avanzarFase, campeon,
+    puedeArmarFaseFinal, armarFaseFinal, limpiarFaseFinal, arqueroPorDefecto, crearLlave, ordenSiembra,
     esEliminatoria, inferioridades, buscarJugador
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
