@@ -7,20 +7,39 @@ permissions:
   contents: read
   pages: write
   id-token: write
+# Una sola publicación a la vez. No se cancela la que ya está en curso,
+# para no dejar la página a medio publicar.
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
-  publicar:
+  # 1) Empaqueta la página y la sube como artefacto "github-pages".
+  empaquetar:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.despliegue.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
           path: .
+  # 2) Publica en GitHub Pages. Va en un trabajo aparte porque el artefacto
+  #    recién subido a veces tarda unos segundos en aparecer; en el mismo
+  #    trabajo, deploy-pages lo buscaba antes de tiempo y fallaba con
+  #    "No artifacts named github-pages were found".
+  publicar:
+    needs: empaquetar
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.despliegue.outputs.page_url || steps.reintento.outputs.page_url }}
+    steps:
       - id: despliegue
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Esperar antes de reintentar
+        if: steps.despliegue.outcome == 'failure'
+        run: sleep 30
+      - id: reintento
+        name: Reintentar la publicación
+        if: steps.despliegue.outcome == 'failure'
         uses: actions/deploy-pages@v4
