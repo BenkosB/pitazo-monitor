@@ -39,7 +39,13 @@
         let msg = '';
         try { const j = await r.json(); msg = j.message || ''; } catch (e) { /* sin cuerpo */ }
         const err = new Error(/clave incorrecta/.test(msg) ? 'Este código pertenece a otro celular (clave incorrecta).' :
-          /limite/.test(msg) ? 'El servidor llegó a su límite de torneos.' :
+          /link revocado/.test(msg) ? 'El organizador desactivó este link.' :
+          /link vencido/.test(msg) ? 'Este link ya venció. Pide uno nuevo al organizador.' :
+          /link invalido|no autorizado/.test(msg) ? 'Este link no sirve para esto.' :
+          /no publicado/.test(msg) ? 'Primero activa el monitor del torneo.' :
+          /foto/.test(msg) ? 'Una foto no es válida o es muy pesada.' :
+          /limite de links/.test(msg) ? 'Hay demasiados links activos en este torneo.' :
+          /limite/.test(msg) ? 'El servidor llegó a su límite.' :
           'El servidor respondió con error ' + r.status + (msg ? ': ' + msg.slice(0, 120) : ''));
         err.status = r.status;
         throw err;
@@ -56,7 +62,18 @@
     nuevoCodigo, nuevoSecreto, normalizarCodigo,
     publicar: (codigo, secreto, datos, escudos) => rpc('pitazo_publicar', { p_codigo: codigo, p_secreto: secreto, p_datos: datos, p_escudos: escudos }, 30000),
     ver: (codigo, version, conEscudos) => rpc('pitazo_ver', { p_codigo: codigo, p_version: version || 0, p_escudos: conEscudos !== false }, 20000),
-    borrar: (codigo, secreto) => rpc('pitazo_borrar', { p_codigo: codigo, p_secreto: secreto })
+    borrar: (codigo, secreto) => rpc('pitazo_borrar', { p_codigo: codigo, p_secreto: secreto }),
+    // Links para árbitros y delegados
+    linkCrear: (codigo, secreto, tipo, partidos, equipo, horas, nombre) => rpc('pitazo_link_crear', {
+      p_codigo: codigo, p_secreto: secreto, p_tipo: tipo, p_partidos: partidos || [], p_equipo: equipo || null, p_horas: horas || 24, p_nombre: nombre || null }),
+    linkRevocar: (codigo, secreto, token) => rpc('pitazo_link_revocar', { p_codigo: codigo, p_secreto: secreto, p_token: token }),
+    linkVer: (token) => rpc('pitazo_link_ver', { p_token: token }, 25000),
+    planillar: (token, partido, datos) => rpc('pitazo_planillar', { p_token: token, p_partido: partido, p_datos: datos }),
+    inscribir: (token, jugadores, fotos, delegado) => rpc('pitazo_inscribir', { p_token: token, p_jugadores: jugadores, p_fotos: fotos || {}, p_delegado: delegado || null }, 45000),
+    recoger: (codigo, secreto, desde) => rpc('pitazo_recoger', { p_codigo: codigo, p_secreto: secreto, p_desde: desde || null }, 30000),
+    inscripcionBorrar: (codigo, secreto, equipo) => rpc('pitazo_inscripcion_borrar', { p_codigo: codigo, p_secreto: secreto, p_equipo: equipo }),
+    fotosSubir: (codigo, secreto, fotos, borrar) => rpc('pitazo_fotos_subir', { p_codigo: codigo, p_secreto: secreto, p_fotos: fotos || {}, p_borrar: borrar || [] }, 45000),
+    fotos: (codigo, ids) => rpc('pitazo_fotos', { p_codigo: codigo, p_ids: ids }, 20000)
   };
   global.Nube = api;
 })(window);

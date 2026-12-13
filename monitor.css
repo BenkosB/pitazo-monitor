@@ -12,3 +12,7 @@ body.sin-torneo main { padding-bottom: calc(24px + var(--seg-bot)); }
 .marcador.chico .goles { font-size: 56px; }
 .marcador.chico .reloj .t { font-size: 36px; }
 .codigo-in { text-align: center; font-family: var(--disp); font-weight: 800; font-size: 40px !important; letter-spacing: 6px; text-transform: uppercase; padding: 8px !important; }
+tr.fila-jug { cursor: pointer; }
+.avatar { display: inline-block; width: 26px; height: 26px; border-radius: 50%; overflow: hidden; vertical-align: middle; margin-right: 8px; background: var(--madera-2); }
+.avatar:empty { display: none; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }

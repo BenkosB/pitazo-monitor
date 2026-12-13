@@ -3,11 +3,12 @@
 (function () {
   'use strict';
 
-  const T = window.Torneo, ES = window.Escudos, Nube = window.Nube, V = window.Vistas, DP = window.Deportes;
+  const T = window.Torneo, ES = window.Escudos, Nube = window.Nube, V = window.Vistas, DP = window.Deportes, TJ = window.Tarjeta;
   const Cap = window.Capacitor;
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const AppP = nativo && Cap.Plugins ? Cap.Plugins.App : null;
   const Share = nativo && Cap.Plugins ? Cap.Plugins.Share : null;
+  const FS = nativo && Cap.Plugins ? Cap.Plugins.Filesystem : null;
 
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -39,6 +40,8 @@
   let ultimoOk = 0, error = '';
   const nav = { tab: 'inicio', pila: [], subTabla: 'posiciones' };
   let tPoll = null, tTick = null;
+  let fotos = {};        // jugador → { h: firma, src }
+  const cacheTarjetas = {};
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -113,7 +116,11 @@
       e.nombre = String(e.nombre || '');
       if (!LET.test(e.grupo || '')) delete e.grupo;
       e.jugadores = Array.isArray(e.jugadores) ? e.jugadores.filter(j => j && typeof j.id === 'string') : [];
-      for (const j of e.jugadores) { j.nombre = String(j.nombre || ''); j.numero = j.numero == null || j.numero === '' ? null : num(j.numero, null); }
+      for (const j of e.jugadores) {
+        j.nombre = String(j.nombre || ''); j.numero = j.numero == null || j.numero === '' ? null : num(j.numero, null);
+        if (typeof j.conFoto !== 'string') delete j.conFoto;
+        delete j.foto;
+      }
     }
     d.partidos = Array.isArray(d.partidos) ? d.partidos.filter(p => p && typeof p.id === 'string' && RANGO[p.fase] !== undefined) : [];
     d.partidos.forEach(p => { if (['pendiente', 'envivo', 'finalizado'].indexOf(p.estado) < 0) p.estado = 'pendiente'; });
@@ -207,7 +214,7 @@
   function seguir(c) {
     const n = Nube.normalizarCodigo(c);
     if (!n) { toast('El código tiene 6 letras o números, por ejemplo QMB-482.'); return; }
-    codigo = n; t = null; version = 0; escudos = {}; firmaLocal = null; error = '';
+    codigo = n; t = null; version = 0; escudos = {}; firmaLocal = null; error = ''; fotos = {};
     nav.tab = 'inicio'; nav.pila = [];
     try { history.replaceState(null, '', '#' + n.replace('-', '')); } catch (e) { /* sin historial */ }
     $view.innerHTML = '<div class="cargando">Buscando el torneo ' + esc(n) + '…</div>';
@@ -250,6 +257,7 @@
     const arriba = nav.pila[nav.pila.length - 1];
     if (arriba && arriba.tipo === 'partido') vistaPartido(arriba.id);
     else if (arriba && arriba.tipo === 'equipo') vistaEquipo(arriba.id);
+    else if (arriba && arriba.tipo === 'jugador') vistaJugador(arriba.id);
     else if (nav.tab === 'partidos') vistaPartidos();
     else if (nav.tab === 'tabla') vistaTablas();
     else if (nav.tab === 'equipos') vistaEquipos();
@@ -491,10 +499,82 @@
         ${f && f.pj ? `<p class="nota" style="margin:2px 0 0">${f.pos}.º · ${f.pts} pts · ${f.pg} G${fm === 'goles' ? ', ' + f.pe + ' E' : ''}, ${f.pp} P</p>` : ''}</div></div>
       <div class="seccion">Plantilla</div>
       <div class="tabla-wrap"><table class="t"><thead><tr><th>#</th><th class="izq">Jugador</th>${cols.map(c => `<th>${c[0]}</th>`).join('')}${tarj ? '<th><span class="tarj a"></span></th><th><span class="tarj r"></span></th>' : ''}</tr></thead><tbody>
-        ${jug.map(j => { const s = js[j.id] || {}; return `<tr><td class="pos">${j.numero == null ? '' : esc(j.numero)}</td><td class="izq">${esc(j.nombre)}${j.arquero && fm === 'goles' ? ' <span class="etq az">Arquero</span>' : ''}${susp[j.id] && susp[j.id].pendientes > 0 ? ' <span class="etq">Suspendido</span>' : ''}</td>${cols.map((c, i) => `<td class="${i ? '' : 'pts'}">${s[c[1]] || 0}</td>`).join('')}${tarj ? `<td>${s.amarillas || 0}</td><td>${s.rojas || 0}</td>` : ''}</tr>`; }).join('') || '<tr><td colspan="6">Sin jugadores inscritos.</td></tr>'}
+        ${jug.map(j => { const s = js[j.id] || {}; return `<tr class="fila-jug" data-jug="${esc(j.id)}"><td class="pos">${j.numero == null ? '' : esc(j.numero)}</td><td class="izq"><span class="avatar" data-av="${esc(j.id)}">${fotoSrc(j.id) ? `<img src="${esc(fotoSrc(j.id))}" alt="">` : ''}</span>${esc(j.nombre)}${j.arquero && fm === 'goles' ? ' <span class="etq az">Arquero</span>' : ''}${susp[j.id] && susp[j.id].pendientes > 0 ? ' <span class="etq">Suspendido</span>' : ''}</td>${cols.map((c, i) => `<td class="${i ? '' : 'pts'}">${s[c[1]] || 0}</td>`).join('')}${tarj ? `<td>${s.amarillas || 0}</td><td>${s.rojas || 0}</td>` : ''}</tr>`; }).join('') || '<tr><td colspan="6">Sin jugadores inscritos.</td></tr>'}
       </tbody></table></div>
+      ${jug.length ? '<p class="nota">Toca un jugador para ver su tarjeta, sus logros y sus partidos.</p>' : ''}
       ${ps.length ? '<div class="seccion">Partidos</div>' + ps.map(tarjetaPartido).join('') : ''}`;
     enlazarVer();
+    $$('[data-jug]').forEach(r => { r.onclick = () => abrir({ tipo: 'jugador', id: r.dataset.jug }); });
+    cargarFotos(jug).then((nuevas) => {
+      if (!nuevas) return;
+      $$('[data-av]').forEach(a => { const s = fotoSrc(a.dataset.av); if (s && !a.firstChild) a.innerHTML = `<img src="${esc(s)}" alt="">`; });
+    });
+  }
+
+  // ---------- Fotos y tarjeta del jugador ----------
+  function fotoSrc(jid) {
+    const b = T.buscarJugador(t, jid);
+    const f = fotos[jid];
+    return b && b.jugador.conFoto && f && f.h === b.jugador.conFoto ? f.src : null;
+  }
+
+  async function cargarFotos(jugadores) {
+    const faltan = jugadores.filter(j => j.conFoto && !(fotos[j.id] && fotos[j.id].h === j.conFoto)).map(j => j.id);
+    if (!faltan.length || !codigo) return false;
+    const cod = codigo;
+    try {
+      const r = await Nube.fotos(cod, faltan.slice(0, 100));
+      if (cod !== codigo) return false;
+      for (const id of faltan) {
+        const b = T.buscarJugador(t, id);
+        if (r && typeof r[id] === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(r[id]) && b) fotos[id] = { h: b.jugador.conFoto, src: r[id] };
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function srcEscudo(eid) {
+    const e = equipo(eid);
+    if (!e || !e.escudo) return null;
+    if (e.escudo.tipo === 'img' && e.escudo.ref) return escudos[eid] || null;
+    if (e.escudo.tipo === 'img') return null;
+    if (e.escudo.tipo === 'gen') return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(ES.svg(e.escudo, 100));
+    return null;
+  }
+
+  async function vistaJugador(jid) {
+    const info = TJ.datos(t, jid);
+    if (!info) { nav.pila.pop(); render(); return; }
+    cabecera(info.jugador.nombre, info.equipo.nombre);
+    const clave = jid + '|' + JSON.stringify([info.valoracion, info.atributos, info.jugador.numero, info.jugador.nombre, info.jugador.conFoto || '', t.firmaEscudos || '', info.posicion]);
+    $view.innerHTML = TJ.perfilHTML(ctx(), info, cacheTarjetas[clave] || '') + `<button class="btn naranja ancho" id="tjShare" style="margin-top:12px">${ICO.compartir} Compartir tarjeta</button>`;
+    $('#tjShare').onclick = () => compartirTarjeta(info, clave);
+    if (cacheTarjetas[clave]) return;
+    await cargarFotos([info.jugador]);
+    const src = await TJ.imagen(info, { foto: fotoSrc(jid), escudoSrc: srcEscudo(info.equipo.id), tam: 600 });
+    cacheTarjetas[clave] = src;
+    const arriba = nav.pila[nav.pila.length - 1];
+    if (!arriba || arriba.tipo !== 'jugador' || arriba.id !== jid) return;
+    const im = $('#tarjetaImg'); if (im) im.src = src;
+  }
+
+  async function compartirTarjeta(info, clave) {
+    const src = cacheTarjetas[clave];
+    if (!src) { toast('La tarjeta aún se está dibujando.'); return; }
+    const archivo = ('tarjeta-' + info.jugador.nombre).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) + '.png';
+    if (FS && Share) {
+      try {
+        const w = await FS.writeFile({ path: archivo, data: src.split(',')[1], directory: 'CACHE' });
+        await Share.share({ title: 'Tarjeta de ' + info.jugador.nombre, url: w.uri, dialogTitle: 'Compartir' });
+      } catch (e) { if (!/cancel/i.test(String(e && e.message))) toast('No se pudo compartir la imagen.'); }
+      return;
+    }
+    try {
+      const blob = await (await fetch(src)).blob();
+      const file = new File([blob], archivo, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Tarjeta de ' + info.jugador.nombre }); return; }
+    } catch (e) { if (/abort/i.test(String(e && e.name))) return; }
+    const a = document.createElement('a'); a.href = src; a.download = archivo; document.body.appendChild(a); a.click(); a.remove();
   }
 
   // ---------- Arranque ----------
