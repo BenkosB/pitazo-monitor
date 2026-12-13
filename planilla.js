@@ -61,7 +61,7 @@
       return (r && r.matches && r.matches[0]) || '';
     }
     const W = global.SpeechRecognition || global.webkitSpeechRecognition;
-    if (!W) throw new Error('El dictado solo funciona en la app instalada en el celular.');
+    if (!W) throw new Error('Aquí no se puede dictar. Usa «Pegar lista» y toca el micrófono del teclado para dictar.');
     return new Promise((res, rej) => {
       const rec = new W(); rec.lang = 'es-CO'; rec.interimResults = false; rec.maxAlternatives = 1;
       rec.onresult = (ev) => res(ev.results[0][0].transcript);

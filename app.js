@@ -49,12 +49,36 @@
     return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   }
 
+  // En el navegador (iPhone) se guarda en IndexedDB: localStorage tiene un límite de ~5 MB y las fotos lo llenan.
+  const Almacen = (() => {
+    let dbp = null;
+    const abrirDB = () => dbp || (dbp = new Promise((res, rej) => {
+      if (!window.indexedDB) { rej(new Error('sin IndexedDB')); return; }
+      const r = indexedDB.open('pitazo', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('datos');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    }));
+    const op = (modo, fn) => abrirDB().then(d => new Promise((res, rej) => {
+      const tx = d.transaction('datos', modo); const q = fn(tx.objectStore('datos'));
+      tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
+    }));
+    return {
+      get: (k) => op('readonly', st => st.get(k)),
+      set: (k, v) => op('readwrite', st => st.put(v, k))
+    };
+  })();
+
   async function cargar() {
     if (LINK) return cargarLink();
     let raw = null;
     try {
       if (Pref) raw = (await Pref.get({ key: CLAVE })).value;
-      else raw = localStorage.getItem(CLAVE);
+      else {
+        try { raw = await Almacen.get(CLAVE); } catch (e) { raw = null; }
+        if (!raw) raw = localStorage.getItem(CLAVE);
+        try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* opcional */ }
+      }
     } catch (e) { raw = null; }
     if (raw) {
       try {
@@ -81,7 +105,9 @@
       const raw = JSON.stringify(db);
       try {
         if (Pref) await Pref.set({ key: CLAVE, value: raw });
-        else localStorage.setItem(CLAVE, raw);
+        else {
+          try { await Almacen.set(CLAVE, raw); try { localStorage.removeItem(CLAVE); } catch (e) { /* nada */ } } catch (e) { localStorage.setItem(CLAVE, raw); }
+        }
       } catch (e) { toast('No se pudo guardar: ' + e.message); }
     };
     if (inmediato) return hacer();
@@ -220,8 +246,9 @@
     const texto = `Sigue el torneo «${t.nombre}» en vivo: resultados, tablas y goleadores.\n${enlaceMonitor(t)}\nCódigo: ${t.monitor.codigo} (sirve también en la app Pitazo Monitor).`;
     try {
       if (Share) await Share.share({ title: t.nombre, text: texto, dialogTitle: 'Compartir el monitor' });
+      else if (navigator.share) await navigator.share({ title: t.nombre, text: texto });
       else { await navigator.clipboard.writeText(texto); toast('Texto copiado.'); }
-    } catch (e) { if (!/cancel/i.test(String(e && e.message))) toast('No se pudo compartir.'); }
+    } catch (e) { if (!/cancel|abort/i.test(String(e && (e.message || e.name)))) toast('No se pudo compartir.'); }
   }
   // ---------- Links para árbitros y delegados ----------
   const urlArbitro = (tk) => MONITOR_URL + 'planillar.html#' + tk;
@@ -616,7 +643,7 @@
     const t = torneo();
     let enVivo = false;
     if (LINK && !(arriba && arriba.tipo === 'partido' && t)) vistaLink();
-    else if (!t && !(arriba && arriba.tipo === 'nuevo')) { cabecera('Pitazo', 'Torneos de fútbol sala'); vistaBienvenida(); }
+    else if (!t && !(arriba && arriba.tipo === 'nuevo')) { cabecera('Pitazo', 'Torneos deportivos'); vistaBienvenida(); }
     else if (arriba && arriba.tipo === 'equipo') vistaEquipo(arriba.id);
     else if (arriba && arriba.tipo === 'tarjetas') vistaTarjetas(arriba.id);
     else if (arriba && arriba.tipo === 'jugador') vistaJugador(arriba.id);
@@ -627,8 +654,27 @@
     else if (nav.tab === 'equipos') vistaEquipos();
     else if (nav.tab === 'ajustes') vistaAjustes();
     else vistaInicio();
-    try { if (Despierto) (enVivo ? Despierto.keepAwake() : Despierto.allowSleep()).catch(() => {}); } catch (e) { /* opcional */ }
+    try { if (Despierto) (enVivo ? Despierto.keepAwake() : Despierto.allowSleep()).catch(() => {}); else pantallaEncendida(enVivo); } catch (e) { /* opcional */ }
   }
+
+  // En iPhone abierto desde Safari: explicar cómo instalarla (los datos de Safari y de la app instalada son distintos).
+  function avisoInstalar() {
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const instalada = navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    if (nativo || LINK || !ios || instalada) return '';
+    return `<div class="tarjeta borde-edit"><h2>Instala Pitazo en el iPhone</h2>
+      <ol class="pasos"><li>Toca el botón <b>Compartir</b> de Safari (el cuadrado con la flecha hacia arriba).</li><li>Elige <b>Agregar a pantalla de inicio</b> y toca <b>Agregar</b>.</li><li>Abre Pitazo desde su ícono y crea ahí tus torneos.</li></ol>
+      <p class="nota" style="margin:6px 0 0">Lo que hagas aquí en Safari no pasa a la app instalada. Si ya tienes un torneo, expórtalo en Ajustes › Respaldo e impórtalo en la app.</p></div>`;
+  }
+
+  let bloqueo = null, quiereDespierto = false;
+  function pantallaEncendida(si) {
+    quiereDespierto = si;
+    if (!('wakeLock' in navigator)) return;
+    if (si && !bloqueo) navigator.wakeLock.request('screen').then(b => { bloqueo = b; b.addEventListener('release', () => { bloqueo = null; }); }).catch(() => {});
+    else if (!si && bloqueo) { bloqueo.release().catch(() => {}); bloqueo = null; }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && quiereDespierto) pantallaEncendida(true); });
 
   // ---------- Bienvenida ----------
   function vistaBienvenida(otro) {
@@ -636,7 +682,7 @@
     let dep = 'futbol11', formato = 'liga';
     const grupos = [['Fútbol', ['futbol11', 'futbol8', 'futbol7', 'futbol6', 'futbol5']], ['Bajo techo', ['futsal', 'microfutbol']], ['Otros', ['baloncesto', 'basket3x3', 'voleibol']]];
     const FMT = { liga: ['Todos contra todos', 'Liga y, si quieres, fase final con los mejores'], grupos: ['Grupos + eliminación', 'Grupos y luego cuartos, semis y final'], eliminacion: ['Eliminación directa', 'Llaves desde la primera ronda'] };
-    $view.innerHTML = `
+    $view.innerHTML = avisoInstalar() + `
       <div class="portada"><h2>${otro ? 'Otro torneo' : 'Bienvenido a Pitazo'}</h2>
       <p>Organiza torneos de fútbol, fútbol sala, microfútbol, baloncesto y voleibol: equipos y escudos, partidos en vivo, tablas, estadísticas y fase final.</p></div>
       <div class="tarjeta"><h2>Crear torneo</h2>
@@ -1226,10 +1272,37 @@
       if (FS && Share) {
         const w = await FS.writeFile({ path: archivo, data: dataUrl.split(',')[1], directory: 'CACHE' });
         await Share.share({ title: texto, text: texto, url: w.uri, dialogTitle: 'Compartir' });
-      } else {
-        const a = document.createElement('a'); a.href = dataUrl; a.download = archivo; a.click();
-      }
-    } catch (e) { if (!/cancel/i.test(String(e && e.message))) toast('No se pudo compartir la imagen.'); }
+      } else if (!(await compartirArchivoWeb(dataUrl, archivo, 'image/png', texto))) descargar(dataUrl, archivo);
+    } catch (e) { if (!/cancel|abort/i.test(String(e && (e.message || e.name)))) toast('No se pudo compartir la imagen.'); }
+  }
+
+  // Hoja de compartir del sistema con un archivo (Safari en iPhone y Chrome en Android). Devuelve false si no se puede.
+  async function compartirArchivoWeb(src, archivo, tipo, texto) {
+    if (!navigator.share || !navigator.canShare || typeof File === 'undefined') return false;
+    const blob = typeof src === 'string' ? dataUrlABlob(src) : src;
+    const f = new File([blob], archivo, { type: tipo });
+    const datos = { files: [f], title: texto || archivo, text: texto || '' };
+    if (!navigator.canShare({ files: [f] })) return false;
+    try { await navigator.share(datos); } catch (e) {
+      if (!e || e.name !== 'NotAllowedError') throw e;
+      // Safari pide que compartir salga directo de un toque: se ofrece un botón.
+      const url = URL.createObjectURL(blob);
+      abrirHoja(`<h3>Listo para compartir</h3>${/^image\//.test(tipo) ? `<img src="${url}" alt="" style="width:100%;border-radius:12px;margin-bottom:12px">` : `<p>${esc(archivo)}</p>`}
+        <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn naranja" data-si>${ICO.compartir} Compartir</button></div>`, (pn) => {
+        pn.querySelector('[data-no]').onclick = cerrarHoja;
+        pn.querySelector('[data-si]').onclick = () => { navigator.share(datos).catch(() => {}); cerrarHoja(); };
+      }, () => URL.revokeObjectURL(url));
+    }
+    return true;
+  }
+  function dataUrlABlob(u) {
+    const [cab, b64] = u.split(',');
+    const bin = atob(b64), n = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) n[i] = bin.charCodeAt(i);
+    return new Blob([n], { type: (/data:([^;]+)/.exec(cab) || [])[1] || 'application/octet-stream' });
+  }
+  function descargar(href, archivo) {
+    const a = document.createElement('a'); a.href = href; a.download = archivo; document.body.appendChild(a); a.click(); a.remove();
   }
 
   function agregarJugadores(e, lista) {
@@ -2202,12 +2275,14 @@
         await Share.share({ title: titulo, text: texto, files: [w.uri], dialogTitle: 'Compartir ' + titulo.toLowerCase() });
       } else if (Share) {
         await Share.share({ title: titulo, text: texto });
+      } else if (await compartirArchivoWeb(png, 'tabla.png', 'image/png', texto)) {
+        /* compartido */
       } else {
         const a = document.createElement('a'); a.href = png; a.download = 'tabla.png'; a.click();
         try { await navigator.clipboard.writeText(texto); toast('Imagen descargada y texto copiado.'); } catch (e) { toast('Imagen descargada.'); }
       }
     } catch (err) {
-      if (!/cancel/i.test(String(err && err.message))) toast('No se pudo compartir: ' + (err && err.message));
+      if (!/cancel|abort/i.test(String(err && (err.message || err.name)))) toast('No se pudo compartir: ' + (err && err.message));
     }
   }
 
@@ -2308,6 +2383,7 @@
         <button class="btn naranja ancho" id="monOn">Publicar este torneo</button>`}
       </div>
       ${linksActivos(t).length ? `<div class="tarjeta"><h2>Links activos</h2>${linksActivos(t).map(l => `<div class="fila-link"><div style="flex:1"><b>${l.tipo === 'arbitro' ? 'Árbitro' + (l.nombre ? ': ' + esc(l.nombre) : '') : 'Inscripción: ' + esc(nombreEq(l.equipo))}</b><div class="nota" style="margin:0">${l.tipo === 'arbitro' ? (l.partidos || []).length + ' partido' + ((l.partidos || []).length === 1 ? '' : 's') + ' · ' : ''}vence ${esc(venceTxt(l))}</div></div><button class="mini" data-lks="${esc(l.token)}" aria-label="Compartir">${ICO.compartir}</button><button class="mini" data-lkq="${esc(l.token)}" aria-label="Desactivar">${ICO.borrar}</button></div>`).join('')}</div>` : ''}
+      ${avisoInstalar()}
       <div class="tarjeta"><h2>Respaldo</h2>
         <p class="nota" style="margin:0 0 10px">Guarda una copia del torneo (por WhatsApp, Drive o correo) para no perderlo si cambias de celular.</p>
         <div class="fila-btns"><button class="btn" id="exp">Exportar</button><button class="btn suave" id="imp">Importar</button></div>
@@ -2384,9 +2460,10 @@
         const w = await FS.writeFile({ path: nombre, data: datos, directory: 'CACHE', encoding: 'utf8' });
         await Share.share({ title: 'Respaldo de ' + t.nombre, files: [w.uri], dialogTitle: 'Guardar respaldo' });
       } else {
-        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([datos], { type: 'application/json' })); a.download = nombre; a.click();
+        const blob = new Blob([datos], { type: 'application/json' });
+        if (!(await compartirArchivoWeb(blob, nombre, 'application/json', 'Respaldo de ' + t.nombre))) descargar(URL.createObjectURL(blob), nombre);
       }
-    } catch (err) { if (!/cancel/i.test(String(err && err.message))) toast('No se pudo exportar: ' + (err && err.message)); }
+    } catch (err) { if (!/cancel|abort/i.test(String(err && (err.message || err.name)))) toast('No se pudo exportar: ' + (err && err.message)); }
   }
 
   function validarTorneo(t) {
