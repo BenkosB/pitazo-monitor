@@ -570,7 +570,9 @@
       return;
     }
     try {
-      const blob = await (await fetch(src)).blob();
+      const bin = atob(src.split(',')[1]), n = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) n[i] = bin.charCodeAt(i);
+      const blob = new Blob([n], { type: 'image/png' });
       const file = new File([blob], archivo, { type: 'image/png' });
       if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Tarjeta de ' + info.jugador.nombre }); return; }
     } catch (e) { if (/abort/i.test(String(e && e.name))) return; }

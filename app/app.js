@@ -1,0 +1,2524 @@
+/* Pitazo — torneos de fútbol sala: equipos, partidos en vivo, tablas y estadísticas.
+   Todo se guarda en el celular. La lectura de planillas usa Gemini con la clave del usuario. */
+(function () {
+  'use strict';
+
+  const T = window.Torneo, ES = window.Escudos, PL = window.Planilla, V = window.Vistas, DP = window.Deportes, Tarjeta = window.Tarjeta;
+  const Cap = window.Capacitor;
+  const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
+  const plug = (n) => (nativo && Cap.Plugins ? Cap.Plugins[n] : null);
+  const Pref = plug('Preferences'), Camara = plug('Camera'), Share = plug('Share'), FS = plug('Filesystem');
+  const Haptics = plug('Haptics'), Despierto = plug('KeepAwake'), AppP = plug('App');
+
+  const CLAVE = 'pitazo_v1';
+  // En la página web del árbitro (planillar.html) la app abre solo los partidos del link.
+  const LINK = (!nativo && document.body.dataset.modo === 'arbitro')
+    ? { token: decodeURIComponent(location.hash.slice(1)).replace(/[^A-Za-z0-9]/g, '').slice(0, 64), partidos: [], enviado: {}, expira: null, nombre: '' } : null;
+  if (LINK) document.body.classList.add('modo-link');
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  const $view = $('#view'), $title = $('#title'), $sub = $('#subtitle'), $back = $('#btnBack'), $acc = $('#acciones');
+  const $sheet = $('#sheet'), $panel = $('.sheet-panel'), $toast = $('#toast');
+
+  const ICO = {
+    mas: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+    chev: '<svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
+    borrar: '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
+    mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+    camara: '<svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+    texto: '<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
+    compartir: '<svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
+    play: '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" stroke="none"/></svg>',
+    pausa: '<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z" stroke="none"/></svg>',
+    balon: '<svg class="balon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8l3.5 2.5-1.3 4h-4.4l-1.3-4z" fill="currentColor"/></svg>',
+    guante: '<svg viewBox="0 0 24 24"><path d="M7 21v-7l-2-3V7a1.5 1.5 0 0 1 3 0v3V4a1.5 1.5 0 0 1 3 0v6V3a1.5 1.5 0 0 1 3 0v7V5a1.5 1.5 0 0 1 3 0v9c0 3-2 5-4 6v1z"/></svg>',
+    reloj: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg>',
+    escudo: '<svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>',
+    lapiz: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
+    listo: '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>',
+    pito: '<svg viewBox="0 0 24 24"><circle cx="9" cy="14" r="5"/><path d="M12 10l9-4v4l-6 2"/><circle cx="9" cy="14" r="1.2"/></svg>',
+    foto: '<svg viewBox="0 0 24 24"><circle cx="12" cy="9" r="4"/><path d="M4 21c1-4 4.5-6 8-6s7 2 8 6"/></svg>'
+  };
+
+  // ---------- Estado ----------
+  let db = { torneos: [], actual: null, gemini: '', modelo: '' };
+  const nav = { tab: 'inicio', pila: [], subTabla: 'posiciones', editarCal: false };
+  let tick = null;
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  // En el navegador (iPhone) se guarda en IndexedDB: localStorage tiene un límite de ~5 MB y las fotos lo llenan.
+  const Almacen = (() => {
+    let dbp = null;
+    const abrirDB = () => dbp || (dbp = new Promise((res, rej) => {
+      if (!window.indexedDB) { rej(new Error('sin IndexedDB')); return; }
+      const r = indexedDB.open('pitazo', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('datos');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    }));
+    const op = (modo, fn) => abrirDB().then(d => new Promise((res, rej) => {
+      const tx = d.transaction('datos', modo); const q = fn(tx.objectStore('datos'));
+      tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
+    }));
+    return {
+      get: (k) => op('readonly', st => st.get(k)),
+      set: (k, v) => op('readwrite', st => st.put(v, k))
+    };
+  })();
+
+  async function cargar() {
+    if (LINK) return cargarLink();
+    let raw = null;
+    try {
+      if (Pref) raw = (await Pref.get({ key: CLAVE })).value;
+      else {
+        try { raw = await Almacen.get(CLAVE); } catch (e) { raw = null; }
+        if (!raw) raw = localStorage.getItem(CLAVE);
+        try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* opcional */ }
+      }
+    } catch (e) { raw = null; }
+    if (raw) {
+      try {
+        const d = JSON.parse(raw);
+        if (d && Array.isArray(d.torneos)) db = Object.assign(db, d);
+      } catch (e) { toast('No se pudieron leer los datos guardados.'); }
+    }
+    for (const t of db.torneos) { T.normalizar(t); if (T.limpiarFaseFinal(t)) faseLimpiada = true; }
+  }
+
+  let faseLimpiada = false;
+  let tGuardar = null;
+  function guardar(inmediato, sinPublicar) {
+    clearTimeout(tGuardar);
+    if (LINK) {
+      const hacerL = () => { try { localStorage.setItem('pitazo_arb_' + LINK.token, JSON.stringify({ partidos: LINK.partidos.map(partido).filter(Boolean) })); } catch (e) { /* sin espacio */ } };
+      programarEnvio();
+      if (inmediato) { hacerL(); return Promise.resolve(); }
+      tGuardar = setTimeout(hacerL, 250);
+      return;
+    }
+    if (!sinPublicar) programarPublicacion();
+    const hacer = async () => {
+      const raw = JSON.stringify(db);
+      try {
+        if (Pref) await Pref.set({ key: CLAVE, value: raw });
+        else {
+          try { await Almacen.set(CLAVE, raw); try { localStorage.removeItem(CLAVE); } catch (e) { /* nada */ } } catch (e) { localStorage.setItem(CLAVE, raw); }
+        }
+      } catch (e) { toast('No se pudo guardar: ' + e.message); }
+    };
+    if (inmediato) return hacer();
+    tGuardar = setTimeout(hacer, 250);
+  }
+
+  const torneo = () => db.torneos.find(t => t.id === db.actual) || null;
+
+  // ---------- Monitor en vivo (publicación en el servidor) ----------
+  const MONITOR_URL = 'https://benkosb.github.io/pitazo-monitor/';
+  const Nube = window.Nube;
+  let tPub = null, pubEnCurso = false, pubPendiente = false;
+  const estadoPub = { ok: null, txt: '', hora: 0 };
+
+  function hashTexto(s) {
+    let h = 5381;
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+    return (h >>> 0).toString(36) + ':' + s.length;
+  }
+
+  // Copia del torneo para publicar: sin el secreto y con las fotos de escudo aparte.
+  function paqueteMonitor(t) {
+    const datos = JSON.parse(JSON.stringify(t));
+    delete datos.monitor; delete datos.links; delete datos.inscripciones;
+    const escudos = {};
+    for (const e of datos.equipos) {
+      if (e.escudo && e.escudo.tipo === 'img') { escudos[e.id] = e.escudo.src; e.escudo = { tipo: 'img', ref: true }; }
+      delete e.nuevo; delete e.inscripcionVersion;
+      for (const j of e.jugadores) { if (j.foto) { j.conFoto = hashTexto(j.foto); delete j.foto; } }
+    }
+    datos.partidos = t.partidos.map(paquetePartido);
+    datos.publicado = Date.now();
+    const firma = hashTexto(Object.keys(escudos).sort().map(k => k + '=' + escudos[k]).join('|'));
+    datos.firmaEscudos = firma;
+    return { datos, escudos, firma };
+  }
+
+  // Copia de un partido lista para el servidor: el reloj en marcha se manda como segundos transcurridos.
+  function paquetePartido(orig) {
+    const q = JSON.parse(JSON.stringify(orig));
+    if (q.estado === 'envivo' && q.reloj) {
+      q.reloj.alPublicar = transcurrido(orig);
+      q.reloj.desde = null;
+      if (q.tmActivo) q.tmActivo = { equipo: q.tmActivo.equipo, restante: Math.max(0, Math.round((q.tmActivo.hasta - Date.now()) / 1000)) };
+    }
+    return q;
+  }
+
+  // Partido que llega del servidor → partido usable en este celular (reloj local).
+  function restaurarPartido(d, actualizadoLocal) {
+    const n = JSON.parse(JSON.stringify(d));
+    if (n.reloj && n.reloj.alPublicar != null) {
+      n.reloj.transcurrido = n.reloj.alPublicar;
+      n.reloj.desde = n.reloj.corriendo ? actualizadoLocal : null;
+      delete n.reloj.alPublicar;
+    }
+    if (n.tmActivo && n.tmActivo.restante != null) n.tmActivo = { equipo: n.tmActivo.equipo, hasta: actualizadoLocal + n.tmActivo.restante * 1000 };
+    return n;
+  }
+
+  function partidoValido(p) {
+    return !!(p && typeof p.id === 'string' && Array.isArray(p.eventos) && p.reloj && typeof p.reloj === 'object' &&
+      V.RANGO[p.fase] !== undefined && ['pendiente', 'envivo', 'finalizado'].indexOf(p.estado) >= 0);
+  }
+
+  function programarPublicacion(rapido) {
+    const t = torneo();
+    if (!t || !t.monitor || !t.monitor.activo || !Nube) return;
+    clearTimeout(tPub);
+    tPub = setTimeout(publicarAhora, rapido ? 200 : 1500);
+  }
+
+  async function publicarAhora() {
+    const t = torneo();
+    if (!t || !t.monitor || !t.monitor.activo) return;
+    if (pubEnCurso) { pubPendiente = true; return; }
+    pubEnCurso = true;
+    const mon = t.monitor;
+    try {
+      const pq = paqueteMonitor(t);
+      const conEsc = pq.firma !== mon.firmaEscudos;
+      await Nube.publicar(mon.codigo, mon.secreto, pq.datos, conEsc ? pq.escudos : null);
+      if (conEsc) { mon.firmaEscudos = pq.firma; guardar(false, true); }
+      estadoPub.ok = true; estadoPub.hora = Date.now(); estadoPub.txt = 'Publicado';
+      subirFotos(t);
+    } catch (e) {
+      estadoPub.ok = false; estadoPub.txt = e.message;
+      clearTimeout(tPub); tPub = setTimeout(publicarAhora, 15000); // reintentar
+    } finally {
+      pubEnCurso = false;
+      if (pubPendiente) { pubPendiente = false; programarPublicacion(true); }
+      pintarEstadoPub();
+    }
+  }
+
+  function textoEstadoPub() {
+    if (estadoPub.ok === null) return 'Aún no se ha enviado nada.';
+    if (estadoPub.ok) return '✓ Al día · ' + new Date(estadoPub.hora).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+    return '✗ Sin publicar: ' + estadoPub.txt + ' Se reintentará solo.';
+  }
+  function pintarEstadoPub() {
+    const el = document.getElementById('pubEstado');
+    if (el) { el.textContent = textoEstadoPub(); el.style.color = estadoPub.ok === false ? 'var(--rojo)' : ''; }
+    const pv = document.getElementById('pubVivo');
+    if (pv) { pv.textContent = estadoPub.ok === false ? (LINK ? 'Sin enviar' : 'Monitor sin conexión') : (LINK ? (estadoPub.ok ? 'Enviado' : 'Conectando…') : 'Monitor al día'); pv.className = 'pubvivo ' + (estadoPub.ok === false ? 'mal' : 'bien'); }
+  }
+
+  async function activarMonitor(t) {
+    if (!Nube) return;
+    t.monitor = t.monitor || {};
+    if (!t.monitor.codigo) { t.monitor.codigo = Nube.nuevoCodigo(); t.monitor.secreto = Nube.nuevoSecreto(); }
+    t.monitor.activo = true; t.monitor.firmaEscudos = null;
+    guardar(true, true);
+    try {
+      const pq = paqueteMonitor(t);
+      await Nube.publicar(t.monitor.codigo, t.monitor.secreto, pq.datos, pq.escudos);
+      t.monitor.firmaEscudos = pq.firma;
+      estadoPub.ok = true; estadoPub.hora = Date.now();
+      guardar(true, true);
+      toast('¡Listo! El torneo ya se ve en el monitor con el código ' + t.monitor.codigo + '.', 5000);
+    } catch (e) {
+      if (/otro celular/.test(e.message)) { // el código ya existía: generar otro
+        t.monitor.codigo = Nube.nuevoCodigo(); t.monitor.secreto = Nube.nuevoSecreto(); guardar(true, true);
+        return activarMonitor(t);
+      }
+      estadoPub.ok = false; estadoPub.txt = e.message;
+      toast('No se pudo publicar: ' + e.message, 6000);
+      programarPublicacion();
+    }
+    render();
+  }
+
+  function enlaceMonitor(t) { return MONITOR_URL + '#' + t.monitor.codigo.replace('-', ''); }
+
+  async function compartirMonitor(t) {
+    const texto = `Sigue el torneo «${t.nombre}» en vivo: resultados, tablas y goleadores.\n${enlaceMonitor(t)}\nCódigo: ${t.monitor.codigo} (sirve también en la app Pitazo Monitor).`;
+    try {
+      if (Share) await Share.share({ title: t.nombre, text: texto, dialogTitle: 'Compartir el monitor' });
+      else if (navigator.share) await navigator.share({ title: t.nombre, text: texto });
+      else { await navigator.clipboard.writeText(texto); toast('Texto copiado.'); }
+    } catch (e) { if (!/cancel|abort/i.test(String(e && (e.message || e.name)))) toast('No se pudo compartir.'); }
+  }
+  // ---------- Links para árbitros y delegados ----------
+  const urlArbitro = (tk) => MONITOR_URL + 'planillar.html#' + tk;
+  const urlInscribir = (tk) => MONITOR_URL + 'inscribir.html#' + tk;
+  const vigente = (l) => l && new Date(l.expira).getTime() > Date.now();
+  const linksActivos = (t) => ((t && t.links) || []).filter(vigente);
+  const linkDePartido = (t, pid) => linksActivos(t).find(l => l.tipo === 'arbitro' && (l.partidos || []).indexOf(pid) >= 0) || null;
+  const linkDeEquipo = (t, eid) => linksActivos(t).find(l => l.tipo === 'inscripcion' && l.equipo === eid) || null;
+  function venceTxt(l) {
+    const d = new Date(l.expira);
+    return d.toLocaleDateString('es-CO', { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + d.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
+  }
+
+  async function compartirTexto(titulo, texto) {
+    try {
+      if (Share) await Share.share({ title: titulo, text: texto, dialogTitle: titulo });
+      else if (navigator.share) await navigator.share({ title: titulo, text: texto });
+      else { await navigator.clipboard.writeText(texto); toast('Texto copiado.'); }
+    } catch (e) { if (!/cancel|abort/i.test(String(e && (e.message || e.name)))) toast('No se pudo compartir.'); }
+  }
+
+  // Los links necesitan que el torneo esté publicado (código y clave en el servidor).
+  async function asegurarMonitor(t) {
+    if (t.monitor && t.monitor.activo) return true;
+    if (!(await confirmar('Para usar links hay que publicar el torneo en el monitor (con un código). Cualquiera con el código podrá ver resultados y tablas.', 'Publicar'))) return false;
+    await activarMonitor(t);
+    return !!(t.monitor && t.monitor.activo && estadoPub.ok);
+  }
+
+  function textoLinkArbitro(t, l) {
+    const ps = (l.partidos || []).map(partido).filter(Boolean).map(p => '• ' + nombreEq(p.local) + ' vs ' + nombreEq(p.visita)).join('\n');
+    return `${l.nombre ? 'Hola ' + l.nombre + '. ' : ''}Link para planillar en «${t.nombre}» (vence ${venceTxt(l)}):\n${ps}\n\n${urlArbitro(l.token)}\n\nÁbrelo en el celular: no hay que instalar nada. Lo que registres se ve en vivo en el monitor.`;
+  }
+
+  function hojaLinkArbitro(pre) {
+    const t = torneo();
+    const lista = V.ordenados(t).filter(p => p.estado !== 'finalizado');
+    if (!lista.length) { toast('No hay partidos por jugar.'); return; }
+    const sel = new Set(pre || []);
+    let horas = 24;
+    const fila = (p) => `<label class="chk"><input type="checkbox" data-p="${esc(p.id)}" ${sel.has(p.id) ? 'checked' : ''}><span><b>${esc(nombreEq(p.local))} vs ${esc(nombreEq(p.visita))}</b><small>${esc(V.nombreFase(p))}${linkDePartido(t, p.id) ? ' · ya tiene link' : ''}</small></span></label>`;
+    abrirHoja(`<h3>Link para el árbitro</h3>
+      <p class="nota" style="margin:0 0 8px">El árbitro o planillero abre el link en su celular y registra el partido en vivo. Mientras el link esté activo, ese partido se maneja desde su celular.</p>
+      <label class="campo">Nombre del árbitro (opcional)<input id="lkNom" maxlength="40" placeholder="Ej.: Sebastián"></label>
+      <div class="paso-t">Vence en</div><div class="chips">${[[6, '6 horas'], [24, '1 día'], [72, '3 días'], [168, '1 semana']].map(([h, x]) => `<button class="chip ${h === horas ? 'on' : ''}" data-h="${h}">${x}</button>`).join('')}</div>
+      <div class="paso-t">Partidos</div><div class="lista-chk">${lista.map(fila).join('')}</div>
+      <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn naranja" data-si>Crear link</button></div>`, (pn) => {
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      $$('[data-h]', pn).forEach(b => { b.onclick = () => { horas = +b.dataset.h; $$('[data-h]', pn).forEach(x => x.classList.toggle('on', x === b)); }; });
+      pn.querySelector('[data-si]').onclick = async (ev) => {
+        const ids = $$('[data-p]', pn).filter(c => c.checked).map(c => c.dataset.p);
+        if (!ids.length) { toast('Elige al menos un partido.'); return; }
+        const nombre = $('#lkNom', pn).value.trim();
+        ev.currentTarget.disabled = true;
+        cerrarHoja();
+        if (!(await asegurarMonitor(t))) return;
+        try {
+          const r = await Nube.linkCrear(t.monitor.codigo, t.monitor.secreto, 'arbitro', ids, null, horas, nombre);
+          const l = { token: r.token, tipo: 'arbitro', partidos: ids, equipo: null, nombre: nombre, expira: r.expira };
+          t.links = linksActivos(t).concat([l]);
+          await publicarAntes(t);
+          guardar(true, true); render(); programarRecoger(4000);
+          compartirTexto('Link del árbitro', textoLinkArbitro(t, l));
+        } catch (e) { toast('No se pudo crear el link: ' + e.message, 6000); }
+      };
+    });
+  }
+
+  // Publica ya para que el árbitro/delegado vea los datos más recientes.
+  async function publicarAntes(t) {
+    if (!t.monitor || !t.monitor.activo) return;
+    clearTimeout(tPub);
+    try { const pq = paqueteMonitor(t); await Nube.publicar(t.monitor.codigo, t.monitor.secreto, pq.datos, pq.firma !== t.monitor.firmaEscudos ? pq.escudos : null); t.monitor.firmaEscudos = pq.firma; await subirFotos(t); } catch (e) { programarPublicacion(); }
+  }
+
+  async function quitarLink(t, l) {
+    try { await Nube.linkRevocar(t.monitor.codigo, t.monitor.secreto, l.token); } catch (e) { toast('No se pudo desactivar: ' + e.message); return false; }
+    await recoger(true); // trae lo último que alcanzó a mandar
+    t.links = linksActivos(t).filter(x => x.token !== l.token);
+    guardar(true, true);
+    return true;
+  }
+
+  async function hojaLinkInscripcion(e) {
+    const t = torneo();
+    let l = linkDeEquipo(t, e.id);
+    if (!l) {
+      if (!(await asegurarMonitor(t))) return;
+      try {
+        await publicarAntes(t);
+        const r = await Nube.linkCrear(t.monitor.codigo, t.monitor.secreto, 'inscripcion', [], e.id, 168, null);
+        l = { token: r.token, tipo: 'inscripcion', partidos: [], equipo: e.id, nombre: '', expira: r.expira };
+        t.links = linksActivos(t).concat([l]); guardar(true, true); programarRecoger(10000);
+      } catch (err) { toast('No se pudo crear el link: ' + err.message, 6000); return; }
+    }
+    compartirTexto('Inscripción de ' + e.nombre, `Inscripción de «${e.nombre}» en el torneo «${t.nombre}».\nEntra al link, escribe los jugadores (nombre, número y foto si quieres) y toca Enviar. Vence ${venceTxt(l)}.\n\n${urlInscribir(l.token)}`);
+    render();
+  }
+
+  // ---------- Recoger lo que mandan árbitros y delegados ----------
+  let tRecoger = null, recogiendo = false;
+  function programarRecoger(ms) {
+    clearTimeout(tRecoger);
+    const t = torneo();
+    if (LINK || !t || !t.monitor || !t.monitor.activo || !Nube) return;
+    tRecoger = setTimeout(() => recoger(), ms != null ? ms : (linksActivos(t).length ? 6000 : 90000));
+  }
+
+  async function recoger(silencioso) {
+    const t = torneo();
+    if (!t || !t.monitor || !t.monitor.activo || recogiendo) return;
+    if (document.hidden && !silencioso) { programarRecoger(); return; }
+    recogiendo = true;
+    try {
+      const r = await Nube.recoger(t.monitor.codigo, t.monitor.secreto, t.monitor.recogido || null);
+      const hubo = aplicarRecogida(t, r);
+      t.monitor.recogido = r.ahora;
+      if (hubo) {
+        guardar(false, false);
+        const foco = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+        if (!foco && $sheet.hidden) render();
+      } else guardar(false, true);
+    } catch (e) { /* sin conexión: se reintenta */ } finally {
+      recogiendo = false;
+      programarRecoger();
+    }
+  }
+
+  function aplicarRecogida(t, r) {
+    let hubo = false;
+    const avisos = [];
+    const desfase = Date.now() - new Date(r.ahora).getTime();
+    for (const pl of r.planillas || []) {
+      const i = t.partidos.findIndex(p => p.id === pl.partido);
+      if (i < 0 || (t.partidos[i].planillaVersion || 0) >= pl.version || !partidoValido(pl.datos)) continue;
+      const antes = t.partidos[i].estado;
+      const n = restaurarPartido(pl.datos, new Date(pl.actualizado).getTime() + desfase);
+      n.id = pl.partido; n.planillaVersion = pl.version;
+      t.partidos[i] = n; hubo = true;
+      if (antes !== 'finalizado' && n.estado === 'finalizado') {
+        const m = T.marcador(n, t);
+        avisos.push('Final: ' + nombreEq(n.local) + ' ' + m[n.local] + '-' + m[n.visita] + ' ' + nombreEq(n.visita));
+        T.avanzarFase(t);
+      } else if (antes === 'pendiente' && n.estado === 'envivo') avisos.push('Empezó ' + nombreEq(n.local) + ' vs ' + nombreEq(n.visita));
+    }
+    for (const ins of r.inscripciones || []) {
+      const e = t.equipos.find(x => x.id === ins.equipo);
+      if (!e || (e.inscripcionVersion || 0) >= ins.version || !Array.isArray(ins.jugadores)) continue;
+      t.inscripciones = t.inscripciones || {};
+      t.inscripciones[e.id] = ins; hubo = true;
+      avisos.push('Llegó la inscripción de ' + e.nombre);
+    }
+    const lk = (r.links || []).map(l => ({ token: l.token, tipo: l.tipo, partidos: l.partidos || [], equipo: l.equipo, nombre: l.nombre || '', expira: l.expira }));
+    if (JSON.stringify(lk) !== JSON.stringify(linksActivos(t))) { t.links = lk; hubo = true; }
+    if (avisos.length) { toast(avisos.join(' · '), 6000); vibrar(); }
+    return hubo;
+  }
+
+  // ---------- Inscripción recibida ----------
+  const idValido = (s) => typeof s === 'string' && /^[A-Za-z0-9_-]{4,40}$/.test(s);
+  function hojaInscripcion(e) {
+    const t = torneo();
+    const ins = t.inscripciones && t.inscripciones[e.id];
+    if (!ins) return;
+    const llegan = ins.jugadores.filter(j => j && typeof j.nombre === 'string' && j.nombre.trim()).slice(0, 60).map(j => ({
+      id: idValido(j.id) ? j.id : T.uid(), nombre: PL.titulo(String(j.nombre).trim().slice(0, 60)),
+      numero: /^\d{1,3}$/.test(String(j.numero == null ? '' : j.numero)) ? parseInt(j.numero, 10) : null,
+      arquero: !!j.arquero, foto: typeof (ins.fotos || {})[j.id] === 'string' ? ins.fotos[j.id] : null }));
+    const actuales = new Map(e.jugadores.map(j => [j.id, j]));
+    const nuevos = llegan.filter(j => !actuales.has(j.id));
+    const cambian = llegan.filter(j => { const a = actuales.get(j.id); return a && (a.nombre !== j.nombre || a.numero !== j.numero || !!a.arquero !== j.arquero || j.foto); });
+    const ids = new Set(llegan.map(j => j.id));
+    const usados = new Set(); t.partidos.forEach(p => p.eventos.forEach(x => { if (x.jugador) usados.add(x.jugador); if (x.asistencia) usados.add(x.asistencia); }));
+    const faltan = e.jugadores.filter(j => !ids.has(j.id));
+    const li = (j, extra) => `<div class="fila-ins">${j.foto ? `<img src="${esc(j.foto)}" alt="">` : '<i></i>'}<b>${j.numero != null ? esc(j.numero) + ' · ' : ''}${esc(j.nombre)}${j.arquero ? ' (A)' : ''}</b>${extra || ''}</div>`;
+    abrirHoja(`<h3>Inscripción de ${esc(e.nombre)}</h3>
+      <p class="nota" style="margin:0 0 8px">${ins.delegado ? 'Enviada por ' + esc(ins.delegado) + ' · ' : ''}${new Date(ins.actualizado).toLocaleString('es-CO')}</p>
+      ${nuevos.length ? `<div class="paso-t">Jugadores nuevos (${nuevos.length})</div>${nuevos.map(j => li(j)).join('')}` : ''}
+      ${cambian.length ? `<div class="paso-t">Datos que cambian (${cambian.length})</div>${cambian.map(j => li(j, j.foto ? '<span class="etq">foto</span>' : '')).join('')}` : ''}
+      ${faltan.length ? `<div class="paso-t">No vienen en la inscripción</div>${faltan.map(j => `<label class="chk"><input type="checkbox" data-quitar="${esc(j.id)}" ${usados.has(j.id) ? 'disabled' : ''}><span><b>${esc(j.nombre)}</b><small>${usados.has(j.id) ? 'Tiene jugadas registradas: se queda' : 'Marcar para quitarlo del equipo'}</small></span></label>`).join('')}` : ''}
+      ${!nuevos.length && !cambian.length && !faltan.length ? '<p>No hay cambios frente a la plantilla actual.</p>' : ''}
+      <div class="fila-btns"><button class="btn claro" data-desc>Descartar</button><button class="btn verde" data-si>Aplicar</button></div>`, (pn) => {
+      const cerrarIns = () => { e.inscripcionVersion = ins.version; delete t.inscripciones[e.id]; };
+      pn.querySelector('[data-desc]').onclick = () => { cerrarIns(); guardar(true, true); cerrarHoja(); render(); toast('Inscripción descartada.'); };
+      pn.querySelector('[data-si]').onclick = () => {
+        const quitar = new Set($$('[data-quitar]', pn).filter(c => c.checked).map(c => c.dataset.quitar));
+        for (const j of llegan) {
+          const a = actuales.get(j.id);
+          if (a) { a.nombre = j.nombre; a.numero = j.numero; a.arquero = j.arquero; if (j.foto) a.foto = j.foto; }
+          else { const n = { id: j.id, numero: j.numero, nombre: j.nombre, arquero: j.arquero }; if (j.foto) n.foto = j.foto; e.jugadores.push(n); }
+        }
+        e.jugadores = e.jugadores.filter(j => !quitar.has(j.id));
+        e.jugadores.sort((a, b) => (a.numero == null ? 999 : a.numero) - (b.numero == null ? 999 : b.numero));
+        cerrarIns(); guardar(true); cerrarHoja(); render();
+        toast('Plantilla de ' + e.nombre + ' actualizada.');
+      };
+    });
+  }
+
+  // ---------- Fotos de jugadores en el servidor ----------
+  let subiendoFotos = false;
+  async function subirFotos(t) {
+    if (!t.monitor || !t.monitor.activo || subiendoFotos) return;
+    const mon = t.monitor;
+    mon.fotos = mon.fotos || {};
+    const actuales = {};
+    for (const e of t.equipos) for (const j of e.jugadores) if (j.foto) actuales[j.id] = j.foto;
+    const borrar = Object.keys(mon.fotos).filter(id => !actuales[id]);
+    const cambios = Object.keys(actuales).filter(id => mon.fotos[id] !== hashTexto(actuales[id]));
+    if (!borrar.length && !cambios.length) return;
+    subiendoFotos = true;
+    try {
+      let lote = {}, tam = 0, primero = true;
+      const enviar = async () => {
+        await Nube.fotosSubir(mon.codigo, mon.secreto, lote, primero ? borrar : []);
+        for (const id of Object.keys(lote)) mon.fotos[id] = hashTexto(lote[id]);
+        if (primero) for (const id of borrar) delete mon.fotos[id];
+        primero = false; lote = {}; tam = 0;
+      };
+      for (const id of cambios) {
+        if (tam + actuales[id].length > 1500000) await enviar();
+        lote[id] = actuales[id]; tam += actuales[id].length;
+      }
+      if (tam || primero) await enviar();
+      guardar(false, true);
+    } catch (e) { /* se reintenta en la próxima publicación */ } finally { subiendoFotos = false; }
+  }
+
+  // ---------- Modo árbitro (página web del link) ----------
+  let tEnv = null, envEnCurso = false, envPend = false;
+  function programarEnvio() { clearTimeout(tEnv); tEnv = setTimeout(enviarPlanillas, 500); }
+  async function enviarPlanillas() {
+    if (!LINK || LINK.cerrado) return;
+    if (envEnCurso) { envPend = true; return; }
+    envEnCurso = true;
+    try {
+      for (const id of LINK.partidos) {
+        const p = partido(id);
+        if (!p) continue;
+        const h = hashTexto(JSON.stringify(p));
+        if (LINK.enviado[id] === h) continue;
+        const r = await Nube.planillar(LINK.token, id, paquetePartido(p));
+        p.planillaVersion = r.version;
+        LINK.enviado[id] = hashTexto(JSON.stringify(p));
+      }
+      estadoPub.ok = true; estadoPub.hora = Date.now(); estadoPub.txt = 'Enviado';
+      try { localStorage.setItem('pitazo_arb_' + LINK.token, JSON.stringify({ partidos: LINK.partidos.map(partido).filter(Boolean) })); } catch (e) { /* sin espacio */ }
+    } catch (e) {
+      estadoPub.ok = false; estadoPub.txt = e.message;
+      if (/desactivó|venció|no sirve/.test(e.message)) { LINK.cerrado = e.message; toast(e.message, 8000); render(); }
+      else { clearTimeout(tEnv); tEnv = setTimeout(enviarPlanillas, 8000); }
+    } finally {
+      envEnCurso = false;
+      if (envPend) { envPend = false; programarEnvio(); }
+      pintarEstadoPub();
+    }
+  }
+
+  async function cargarLink() {
+    let r;
+    try { r = await Nube.linkVer(LINK.token); } catch (e) { LINK.error = e.message; return; }
+    if (!r || !r.valido || r.tipo !== 'arbitro' || !r.datos) {
+      LINK.error = r && r.motivo === 'vencido' ? 'Este link ya venció. Pide uno nuevo al organizador.' : r && r.motivo === 'revocado' ? 'El organizador desactivó este link.' : 'El link no es válido. Revisa que lo hayas copiado completo.';
+      return;
+    }
+    const t = r.datos;
+    if (!validarTorneo(t)) { LINK.error = 'Los datos del torneo no se pudieron leer.'; return; }
+    for (const e of t.equipos) if (e.escudo && e.escudo.tipo === 'img' && e.escudo.ref) e.escudo = r.escudos && r.escudos[e.id] ? { tipo: 'img', src: r.escudos[e.id] } : null;
+    const actualizado = new Date(r.actualizado).getTime() + (Date.now() - new Date(r.ahora).getTime());
+    t.partidos = t.partidos.map(p => restaurarPartido(p, actualizado));
+    let borr = null;
+    try { borr = JSON.parse(localStorage.getItem('pitazo_arb_' + LINK.token) || 'null'); } catch (e) { borr = null; }
+    LINK.partidos = (r.partidos || []).filter(id => t.partidos.some(p => p.id === id));
+    for (const id of LINK.partidos) {
+      const i = t.partidos.findIndex(p => p.id === id);
+      const loc = borr && Array.isArray(borr.partidos) ? borr.partidos.find(p => p && p.id === id) : null;
+      if (loc && partidoValido(loc) && (loc.planillaVersion || 0) >= (t.partidos[i].planillaVersion || 0)) t.partidos[i] = loc;
+    }
+    LINK.expira = r.expira; LINK.nombre = r.nombre || '';
+    t.config = Object.assign(T.configDefecto(), t.config || {});
+    T.normalizar(t);
+    db = { torneos: [t], actual: t.id, gemini: '', modelo: '' };
+  }
+
+  function vistaLink() {
+    const t = torneo();
+    if (!t) {
+      cabecera('Pitazo', 'Planilla del árbitro');
+      $view.innerHTML = `<div class="tarjeta"><h2>No se pudo abrir</h2><p>${esc(LINK.error || 'Sin datos.')}</p><button class="btn ancho" id="reint">Reintentar</button></div>`;
+      $('#reint').onclick = () => location.reload();
+      return;
+    }
+    cabecera('Planilla del árbitro', t.nombre);
+    const ps = LINK.partidos.map(partido).filter(Boolean);
+    $view.innerHTML = `<div class="tarjeta"><p style="margin:0">${LINK.nombre ? 'Hola, <b>' + esc(LINK.nombre) + '</b>. ' : ''}Estos son los partidos que te asignaron. Todo lo que registres se envía al organizador y se ve en vivo en el monitor.</p>
+      <p class="nota" style="margin:6px 0 0">Link activo hasta ${esc(venceTxt({ expira: LINK.expira }))}${LINK.cerrado ? ' <b style="color:var(--rojo)">' + esc(LINK.cerrado) + '</b>' : ''}</p></div>
+      ${ps.map(tarjetaPartido).join('')}`;
+    enlazarPartidos();
+  }
+
+  const equipo = (id) => { const t = torneo(); return t ? t.equipos.find(e => e.id === id) : null; };
+  const nombreEq = (id) => { const e = equipo(id); return e ? e.nombre : 'Equipo eliminado'; };
+  const partido = (id) => { const t = torneo(); return t ? t.partidos.find(p => p.id === id) : null; };
+  function jugador(jid) {
+    const t = torneo(); if (!t || !jid) return null;
+    const b = T.buscarJugador(t, jid); return b ? b.jugador : null;
+  }
+  function nombreJug(jid) {
+    const j = jugador(jid);
+    if (!j) return 'Sin identificar';
+    return (j.numero != null && j.numero !== '' ? j.numero + ' · ' : '') + j.nombre;
+  }
+  const escudo = (id, tam) => ES.html(equipo(id), tam);
+
+  // ---------- Utilidades de interfaz ----------
+  let tToast = null;
+  function toast(msg, ms) {
+    $toast.textContent = msg; $toast.hidden = false;
+    clearTimeout(tToast); tToast = setTimeout(() => { $toast.hidden = true; }, ms || 3200);
+  }
+
+  function vibrar(fuerte) {
+    try {
+      if (Haptics) { fuerte ? Haptics.vibrate({ duration: 500 }) : Haptics.impact({ style: 'MEDIUM' }); }
+      else if (navigator.vibrate) navigator.vibrate(fuerte ? 500 : 40);
+    } catch (e) { /* sin vibración */ }
+  }
+
+  let alCerrar = null;
+  function abrirHoja(html, enlazar, cerrar) {
+    $panel.innerHTML = html;
+    $sheet.hidden = false;
+    alCerrar = cerrar || null;
+    if (enlazar) enlazar($panel);
+  }
+  function cerrarHoja() {
+    if ($sheet.hidden) return;
+    $sheet.hidden = true; $panel.innerHTML = '';
+    const f = alCerrar; alCerrar = null; if (f) f();
+  }
+  $sheet.addEventListener('click', (e) => { if (e.target.hasAttribute('data-cerrar')) cerrarHoja(); });
+
+  function confirmar(msg, si, peligro) {
+    return new Promise((res) => {
+      let r = false;
+      abrirHoja(`<h3>¿Seguro?</h3><p>${esc(msg)}</p><div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn ${peligro ? 'rojo' : ''}" data-si>${esc(si || 'Sí')}</button></div>`,
+        (p) => {
+          p.querySelector('[data-no]').onclick = () => cerrarHoja();
+          p.querySelector('[data-si]').onclick = () => { r = true; cerrarHoja(); };
+        }, () => res(r));
+    });
+  }
+
+  function fmt(seg) {
+    seg = Math.max(0, Math.round(seg));
+    return String(Math.floor(seg / 60)).padStart(2, '0') + ':' + String(seg % 60).padStart(2, '0');
+  }
+  const FASE = V.FASE;
+  const per = (n) => V.per(torneo(), n);
+  const fam = () => DP.familia(torneo());
+  const mk = (p) => T.marcador(p, torneo());
+  // Contexto para las vistas compartidas.
+  function ctx(extra) { return Object.assign({ t: torneo(), esc, escudo, nombreEq, nombreJug, fmt, attrPartido: 'data-partido' }, extra || {}); }
+
+  // ---------- Navegación ----------
+  function ir(tab) { if (tab !== 'partidos') nav.editarCal = false; nav.tab = tab; nav.pila = []; render(); $view.scrollTop = 0; }
+  function abrir(pantalla) { nav.pila.push(pantalla); render(); $view.scrollTop = 0; }
+  function atras() {
+    if (!$sheet.hidden) { cerrarHoja(); return true; }
+    if (nav.pila.length) { nav.pila.pop(); render(); return true; }
+    if (!LINK && nav.tab !== 'inicio') { ir('inicio'); return true; }
+    return false;
+  }
+  $back.onclick = atras;
+  $$('#tabs button').forEach(b => { b.onclick = () => ir(b.dataset.tab); });
+
+  function cabecera(titulo, sub, acciones) {
+    $title.textContent = titulo; $sub.textContent = sub || '';
+    $back.hidden = nav.pila.length === 0;
+    $acc.innerHTML = acciones || '';
+  }
+
+  function render() {
+    clearInterval(tick); tick = null;
+    const tl = torneo();
+    if (tl && T.limpiarFaseFinal(tl)) { faseLimpiada = true; guardar(); }
+    if (faseLimpiada) { faseLimpiada = false; setTimeout(() => toast('Se quitaron semifinales que se habían armado antes de terminar todos contra todos.', 6000), 400); }
+    document.body.classList.remove('en-partido');
+    document.body.classList.toggle('sin-arquero', !!torneo() && fam() !== 'goles');
+    $$('#tabs button').forEach(b => b.classList.toggle('activo', b.dataset.tab === nav.tab));
+    const arriba = nav.pila[nav.pila.length - 1];
+    const t = torneo();
+    let enVivo = false;
+    if (LINK && !(arriba && arriba.tipo === 'partido' && t)) vistaLink();
+    else if (!t && !(arriba && arriba.tipo === 'nuevo')) { cabecera('Pitazo', 'Torneos deportivos'); vistaBienvenida(); }
+    else if (arriba && arriba.tipo === 'equipo') vistaEquipo(arriba.id);
+    else if (arriba && arriba.tipo === 'tarjetas') vistaTarjetas(arriba.id);
+    else if (arriba && arriba.tipo === 'jugador') vistaJugador(arriba.id);
+    else if (arriba && arriba.tipo === 'partido') { vistaPartido(arriba.id); const p = partido(arriba.id); enVivo = !!(p && p.estado === 'envivo'); }
+    else if (arriba && arriba.tipo === 'nuevo') vistaBienvenida(true);
+    else if (nav.tab === 'partidos') vistaPartidos();
+    else if (nav.tab === 'tabla') vistaTablas();
+    else if (nav.tab === 'equipos') vistaEquipos();
+    else if (nav.tab === 'ajustes') vistaAjustes();
+    else vistaInicio();
+    try { if (Despierto) (enVivo ? Despierto.keepAwake() : Despierto.allowSleep()).catch(() => {}); else pantallaEncendida(enVivo); } catch (e) { /* opcional */ }
+  }
+
+  // En iPhone abierto desde Safari: explicar cómo instalarla (los datos de Safari y de la app instalada son distintos).
+  function avisoInstalar() {
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const instalada = navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    if (nativo || LINK || !ios || instalada) return '';
+    return `<div class="tarjeta borde-edit"><h2>Instala Pitazo en el iPhone</h2>
+      <ol class="pasos"><li>Toca el botón <b>Compartir</b> de Safari (el cuadrado con la flecha hacia arriba).</li><li>Elige <b>Agregar a pantalla de inicio</b> y toca <b>Agregar</b>.</li><li>Abre Pitazo desde su ícono y crea ahí tus torneos.</li></ol>
+      <p class="nota" style="margin:6px 0 0">Lo que hagas aquí en Safari no pasa a la app instalada. Si ya tienes un torneo, expórtalo en Ajustes › Respaldo e impórtalo en la app.</p></div>`;
+  }
+
+  let bloqueo = null, quiereDespierto = false;
+  function pantallaEncendida(si) {
+    quiereDespierto = si;
+    if (!('wakeLock' in navigator)) return;
+    if (si && !bloqueo) navigator.wakeLock.request('screen').then(b => { bloqueo = b; b.addEventListener('release', () => { bloqueo = null; }); }).catch(() => {});
+    else if (!si && bloqueo) { bloqueo.release().catch(() => {}); bloqueo = null; }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && quiereDespierto) pantallaEncendida(true); });
+
+  // ---------- Bienvenida ----------
+  function vistaBienvenida(otro) {
+    if (otro) cabecera('Nuevo torneo', '');
+    let dep = 'futbol11', formato = 'liga';
+    const grupos = [['Fútbol', ['futbol11', 'futbol8', 'futbol7', 'futbol6', 'futbol5']], ['Bajo techo', ['futsal', 'microfutbol']], ['Otros', ['baloncesto', 'basket3x3', 'voleibol']]];
+    const FMT = { liga: ['Todos contra todos', 'Liga y, si quieres, fase final con los mejores'], grupos: ['Grupos + eliminación', 'Grupos y luego cuartos, semis y final'], eliminacion: ['Eliminación directa', 'Llaves desde la primera ronda'] };
+    $view.innerHTML = avisoInstalar() + `
+      <div class="portada"><h2>${otro ? 'Otro torneo' : 'Bienvenido a Pitazo'}</h2>
+      <p>Organiza torneos de fútbol, fútbol sala, microfútbol, baloncesto y voleibol: equipos y escudos, partidos en vivo, tablas, estadísticas y fase final.</p></div>
+      <div class="tarjeta"><h2>Crear torneo</h2>
+        <label class="campo">Nombre del torneo<input id="nomT" maxlength="60" placeholder="Ej.: Intercursos 2027"></label>
+        <div class="paso-t">Deporte</div>
+        ${grupos.map(([g, ids]) => `<div class="nota" style="margin:6px 0 4px">${g}</div><div class="chips">${ids.map(id => `<button class="chip chip-dep" data-dep="${id}">${DP.icono(id, 18)} ${esc(DP.deporte(id).nombre)}</button>`).join('')}</div>`).join('')}
+        <p class="nota" id="regDep"></p>
+        <div class="paso-t" style="margin-top:12px">Formato</div>
+        <div class="chips">${Object.keys(FMT).map(k => `<button class="chip" data-fmt="${k}">${FMT[k][0]}</button>`).join('')}</div>
+        <p class="nota" id="notaFmt" style="margin-top:0"></p>
+        <label class="interruptor" id="filaIda">Ida y vuelta<input type="checkbox" id="idaVuelta"></label>
+        <button class="btn naranja ancho" id="crear" style="margin-top:10px">Crear torneo</button>
+        ${otro ? '' : '<p class="nota">¿Tienes un respaldo? Puedes importarlo en Ajustes después de crear el torneo.</p>'}
+      </div>`;
+    const pintar = () => {
+      $$('[data-dep]').forEach(b => b.classList.toggle('on', b.dataset.dep === dep));
+      $$('[data-fmt]').forEach(b => b.classList.toggle('on', b.dataset.fmt === formato));
+      $('#regDep').textContent = DP.deporte(dep).reglas;
+      $('#notaFmt').textContent = FMT[formato][1] + '. Podrás ajustar los detalles en Ajustes.';
+      $('#filaIda').hidden = formato === 'eliminacion';
+    };
+    $$('[data-dep]').forEach(b => { b.onclick = () => { dep = b.dataset.dep; pintar(); }; });
+    $$('[data-fmt]').forEach(b => { b.onclick = () => { formato = b.dataset.fmt; pintar(); }; });
+    pintar();
+    $('#crear').onclick = () => {
+      const n = $('#nomT').value.trim();
+      if (!n) { toast('Escribe el nombre del torneo.'); return; }
+      const t = T.nuevoTorneo(n, dep);
+      t.config.formato = formato;
+      t.config.vueltas = $('#idaVuelta').checked ? 2 : 1;
+      if (formato === 'grupos') t.config.pasanPorGrupo = 2;
+      db.torneos.push(t); db.actual = t.id; guardar(true);
+      nav.pila = []; nav.tab = 'equipos'; render();
+      toast('Torneo de ' + DP.deporte(dep).corto.toLowerCase() + ' creado. Ahora agrega los equipos.');
+    };
+  }
+
+  // ---------- Inicio ----------
+  function vistaInicio() {
+    const t = torneo();
+    cabecera(t.nombre, DP.deporte(t.deporte).nombre);
+    const liga = t.partidos.filter(p => p.fase === 'liga');
+    const fin = t.partidos.filter(p => p.estado === 'finalizado');
+    let goles = 0;
+    for (const p of t.partidos) { const m = mk(p); goles += m[p.local] + m[p.visita]; }
+    const vivo = t.partidos.find(p => p.estado === 'envivo');
+    const prox = ordenados(t).find(p => p.estado === 'pendiente');
+    const camp = T.campeon(t);
+    const conJug = t.equipos.filter(e => (e.jugadores || []).length > 0).length;
+    let h = '';
+    for (const eid of Object.keys(t.inscripciones || {})) {
+      const e = equipo(eid); if (!e) continue;
+      h += `<div class="tarjeta borde-edit" style="display:flex;gap:10px;align-items:center">${escudo(eid, 36)}<div style="flex:1"><b>Llegó la inscripción de ${esc(e.nombre)}</b><div class="nota" style="margin:0">${t.inscripciones[eid].jugadores.length} jugadores</div></div><button class="btn naranja" data-ins="${esc(eid)}">Revisar</button></div>`;
+    }
+    if (camp) {
+      h += `<div class="campeon">${escudo(camp, 90)}<div class="etq na" style="margin-top:10px">Campeón</div><h2>${esc(nombreEq(camp))}</h2></div>`;
+    }
+    h += `<div class="portada"><h2>${esc(t.nombre)}</h2><p>${esc(faseActual(t))}</p>
+      <div class="cifras"><div><b>${t.equipos.length}</b><span>equipos</span></div>
+      <div><b>${fin.length}/${t.partidos.length}</b><span>partidos</span></div>
+      <div><b>${goles}</b><span>goles</span></div></div></div>`;
+    h += tarjetaFaseFinal(t);
+    if (vivo) h += `<div class="seccion">En juego</div>` + tarjetaPartido(vivo);
+    if (prox && !vivo) h += `<div class="seccion">Próximo partido</div>` + tarjetaPartido(prox);
+    if (!liga.length && !t.llave) {
+      h += `<div class="tarjeta"><h2>Para empezar</h2><ol class="pasos">
+        <li class="${t.equipos.length >= 2 ? 'hecho' : ''}">Agrega los equipos (y sus escudos)</li>
+        <li class="${t.equipos.length && conJug === t.equipos.length ? 'hecho' : ''}">Inscribe a los jugadores de cada equipo</li>
+        <li>${t.config.formato === 'eliminacion' ? 'Arma la llave de eliminación' : t.config.formato === 'grupos' ? 'Arma los grupos y genera el calendario' : 'Genera el calendario de todos contra todos'}</li>
+        <li>Juega cada partido y registra lo que pase</li></ol>
+        <div class="fila-btns" style="margin-top:12px"><button class="btn" data-ir="equipos">Equipos</button><button class="btn naranja" data-ir="partidos">Calendario</button></div></div>`;
+    } else if (liga.length) {
+      const tb = T.tabla(t).slice(0, 4);
+      h += `<div class="seccion">Arriba en la tabla</div><div class="tabla-wrap"><table class="t"><tbody>` +
+        tb.map(f => `<tr><td class="pos">${f.pos}</td><td class="izq"><div class="eqc">${escudo(f.eq, 22)}<span>${esc(nombreEq(f.eq))}</span></div></td><td>${f.pj} PJ</td><td class="pts">${f.pts}</td></tr>`).join('') +
+        `</tbody></table></div>`;
+      const k = fam() === 'baloncesto' ? 'puntos' : fam() === 'goles' ? 'goles' : 'mvp';
+      const js = Object.values(T.estadisticasJugadores(t)).filter(s => s[k] > 0).sort((a, b) => b[k] - a[k]);
+      if (js.length) {
+        const g = js[0];
+        h += `<div class="tarjeta" style="margin-top:12px;display:flex;gap:12px;align-items:center">${escudo(g.eq, 40)}<div style="flex:1"><div class="paso-t">${k === 'goles' ? 'Goleador' : k === 'puntos' ? 'Máximo anotador' : 'Más veces figura'}</div><b>${esc(nombreJug(g.id))}</b><div class="nota" style="margin:0">${esc(nombreEq(g.eq))}</div></div><div class="goles" style="font-size:48px;color:var(--naranja);text-shadow:none">${g[k]}</div></div>`;
+      }
+    }
+    $view.innerHTML = h;
+    enlazarPartidos();
+    $$('[data-ir]').forEach(b => { b.onclick = () => ir(b.dataset.ir); });
+    $$('[data-ins]').forEach(b => { b.onclick = () => { const e = equipo(b.dataset.ins); if (e) hojaInscripcion(e); }; });
+    enlazarFaseFinal();
+  }
+
+  // Tarjeta para armar las semifinales cuando termina la fase de todos contra todos.
+  function tarjetaFaseFinal(t) {
+    if (!T.puedeArmarFaseFinal(t)) return '';
+    const tmp = JSON.parse(JSON.stringify(t));
+    const ps = T.armarFaseFinal(tmp);
+    const cruces = ps.map(p => `${esc(V.nombreFase(p))}: ${esc(nombreEq(p.local))} vs ${esc(nombreEq(p.visita))}`).join('<br>');
+    return `<div class="tarjeta borde-edit"><h2>Terminó la fase ${t.config.formato === 'grupos' ? 'de grupos' : 'de todos contra todos'}</h2>
+      <p style="margin:0 0 8px">${cruces}</p>
+      <p class="nota" style="margin:0 0 10px">Si todavía faltan jornadas por agregar, agrégalas primero en el calendario. La fase final solo se arma cuando tú lo decidas.</p>
+      <button class="btn naranja ancho" data-armar>Armar la fase final</button></div>`;
+  }
+
+  function enlazarFaseFinal() {
+    $$('[data-armar]').forEach(b => {
+      b.onclick = async () => {
+        const t = torneo();
+        if (!(await confirmar('Se crearán los partidos de la fase final con la tabla actual. Los demás equipos quedan eliminados.', 'Armar'))) return;
+        const n = T.armarFaseFinal(t);
+        guardar(true); render();
+        if (n.length) toast('Listo: fase final armada.');
+      };
+    });
+  }
+
+  function faseActual(t) {
+    const camp = T.campeon(t);
+    if (camp) return 'Torneo terminado';
+    const pend = ordenados(t).filter(p => p.estado !== 'finalizado');
+    if (!t.partidos.length) return DP.deporte(t.deporte).nombre + ' · inscripción de equipos';
+    if (!pend.length) return 'Todos los partidos jugados';
+    const f = pend[0].fase;
+    if (f === 'liga') {
+      const jornadas = Math.max.apply(null, t.partidos.filter(p => p.fase === 'liga').map(p => p.jornada));
+      return (t.config.formato === 'grupos' ? 'Fase de grupos' : 'Todos contra todos') + ' · Jornada ' + pend[0].jornada + ' de ' + jornadas;
+    }
+    return 'Fase final · ' + FASE[f];
+  }
+
+  // ---------- Partidos ----------
+  function tarjetaPartido(p) {
+    const editar = nav.editarCal && nav.tab === 'partidos' && !nav.pila.length;
+    return V.tarjetaPartido(ctx(), p, editar ? 'data-editar' : 'data-partido', editar ? 'editable' : '');
+  }
+
+  function enlazarPartidos() {
+    $$('[data-partido]').forEach(b => { b.onclick = () => abrir({ tipo: 'partido', id: b.dataset.partido }); });
+  }
+
+  function ordenados(t) { return V.ordenados(t); }
+
+  // Revisión del calendario: cruces que faltan, repetidos y equipos que juegan dos veces en una jornada.
+  function revisarCalendario(t) {
+    const liga = t.partidos.filter(p => p.fase === 'liga');
+    const clave = (a, b) => [a, b].sort().join('|');
+    const cuenta = {};
+    for (const p of liga) { const k = clave(p.local, p.visita); cuenta[k] = (cuenta[k] || 0) + 1; }
+    const faltan = [], repetidos = [];
+    const v = t.config.vueltas === 2 ? 2 : 1;
+    const grupos = t.config.formato === 'grupos';
+    for (let i = 0; i < t.equipos.length; i++) for (let j = i + 1; j < t.equipos.length; j++) {
+      if (grupos && t.equipos[i].grupo !== t.equipos[j].grupo) continue;
+      const a = t.equipos[i].id, b = t.equipos[j].id, n = cuenta[clave(a, b)] || 0;
+      if (n < v) faltan.push([a, b]); else if (n > v) repetidos.push([a, b, n]);
+    }
+    const dobles = [];
+    const porJ = {};
+    for (const p of liga) { (porJ[p.jornada] = porJ[p.jornada] || []).push(p.local, p.visita); }
+    for (const j in porJ) {
+      const vistos = {};
+      for (const e of porJ[j]) vistos[e] = (vistos[e] || 0) + 1;
+      for (const e in vistos) if (vistos[e] > 1) dobles.push([+j, e]);
+    }
+    return { faltan, repetidos, dobles };
+  }
+
+  function vistaPartidos() {
+    const t = torneo();
+    const ed = nav.editarCal;
+    cabecera('Partidos', ed ? 'Editando el calendario' : t.nombre,
+      `${ed || !t.partidos.length ? '' : `<button class="icono" id="arbLinks" aria-label="Links para árbitros">${ICO.pito}</button>`}<button class="icono ${ed ? 'on' : ''}" id="edCal" aria-label="${ed ? 'Terminar de editar' : 'Editar calendario'}">${ed ? ICO.listo : ICO.lapiz}</button>`);
+    const liga = t.partidos.filter(p => p.fase === 'liga');
+    let h = '';
+    const cfg = t.config;
+    if (!liga.length && !t.llave && !ed) {
+      const n = t.equipos.length;
+      const v = cfg.vueltas === 2 ? 2 : 1;
+      if (cfg.formato === 'eliminacion') {
+        let S = 2; while (S < n) S *= 2;
+        h = `<div class="tarjeta"><h2>Llave de eliminación</h2>
+          <p>Con <b>${n}</b> equipos la llave es de <b>${S}</b>${S > n ? `: ${S - n} equipo${S - n === 1 ? '' : 's'} pasa${S - n === 1 ? '' : 'n'} directo a la segunda ronda` : ''}. Quien pierde queda eliminado${cfg.tercerPuesto ? '; hay partido por el tercer puesto' : ''}.</p>
+          <p class="nota">El orden de la lista de Equipos se usa como siembra: el primero y el segundo solo se cruzan en la final. Si prefieres al azar, usa «Sortear llave».</p>
+          <button class="btn naranja ancho" id="genOrden" ${n < 2 ? 'disabled' : ''} style="margin-top:12px">Armar llave con el orden de la lista</button>
+          <button class="btn suave ancho" id="gen" ${n < 2 ? 'disabled' : ''} style="margin-top:10px">Sortear llave</button></div>`;
+      } else if (cfg.formato === 'grupos') {
+        const G = T.nombresGrupos(t);
+        h = `<div class="tarjeta"><h2>Grupos</h2>
+          <p>${G.length} grupos; pasan ${cfg.pasanPorGrupo} por grupo a la fase final. Asigna los grupos a mano o sortéalos, y luego genera el calendario.</p>
+          ${G.map(g => `<div class="paso-t" style="margin-top:10px">Grupo ${g}</div>` + t.equipos.filter(e => e.grupo === g).map(e => `<div style="display:flex;gap:8px;align-items:center;padding:3px 0">${escudo(e.id, 22)}<span style="flex:1">${esc(e.nombre)}</span></div>`).join('')).join('')}
+          ${t.equipos.some(e => G.indexOf(e.grupo) < 0) ? `<p class="nota">Sin grupo: ${t.equipos.filter(e => G.indexOf(e.grupo) < 0).map(e => esc(e.nombre)).join(', ')}</p>` : ''}
+          <p class="nota">Para mover un equipo de grupo, ábrelo en Equipos.</p>
+          <button class="btn suave ancho" id="sortear" ${n < 2 ? 'disabled' : ''} style="margin-top:10px">Sortear grupos</button>
+          <button class="btn naranja ancho" id="gen" ${n < 2 ? 'disabled' : ''} style="margin-top:10px">Generar calendario de grupos</button></div>`;
+      } else {
+        h = `<div class="tarjeta"><h2>Calendario</h2>
+          <p>Con <b>${n}</b> equipo${n === 1 ? '' : 's'} se jugarán <b>${v * n * (n - 1) / 2}</b> partidos en <b>${v * (n % 2 ? n : Math.max(n - 1, 0))}</b> jornadas${v === 2 ? ' (ida y vuelta)' : ''}${n % 2 && n > 1 ? '; en cada jornada descansa un equipo' : ''}.</p>
+          <p class="nota">${cfg.clasifican >= 2 ? `Después pasan a la fase final los ${Math.min(cfg.clasifican, n)} mejores; ${n > cfg.clasifican ? 'los demás quedan eliminados' : 'nadie queda eliminado'}.` : 'Sin fase final: gana quien termine primero en la tabla.'} Puedes cambiarlo en Ajustes.</p>
+          <button class="btn naranja ancho" id="gen" ${n < 2 ? 'disabled' : ''} style="margin-top:12px">Generar calendario automático</button>
+          <button class="btn suave ancho" id="aMano" ${n < 2 ? 'disabled' : ''} style="margin-top:10px">Armarlo a mano</button></div>`;
+      }
+    } else {
+      if (ed) {
+        const r = revisarCalendario(t);
+        const nom = (id) => esc(nombreEq(id));
+        let aviso = '';
+        if (r.dobles.length) aviso += `<p class="nota" style="color:var(--rojo)"><b>Juega dos veces en la misma jornada:</b> ${r.dobles.map(d => nom(d[1]) + ' (J' + d[0] + ')').join(', ')}</p>`;
+        if (r.repetidos.length) aviso += `<p class="nota" style="color:var(--rojo)"><b>Cruces repetidos:</b> ${r.repetidos.map(x => nom(x[0]) + ' vs ' + nom(x[1]) + ' (' + x[2] + ' veces)').join(', ')}</p>`;
+        if (r.faltan.length) aviso += `<p class="nota"><b>Cruces sin programar (${r.faltan.length}):</b> ${r.faltan.slice(0, 12).map(x => nom(x[0]) + ' vs ' + nom(x[1])).join(', ')}${r.faltan.length > 12 ? '…' : ''}</p>`;
+        if (!aviso) aviso = '<p class="nota" style="color:var(--verde)"><b>✓ Calendario completo:</b> todos se enfrentan una vez y nadie juega dos veces en una jornada.</p>';
+        h += `<div class="tarjeta borde-edit"><h2>Modo edición</h2><p class="nota" style="margin:0 0 8px">Toca un partido para cambiar equipos, jornada, fecha, hora o cancha, moverlo o borrarlo. Los partidos ya jugados solo cambian de jornada, fecha y lugar.</p>${aviso}
+          <div class="fila-btns" style="margin-top:10px"><button class="btn naranja" id="addP">${ICO.mas} Agregar partido</button><button class="btn" id="listoEd">${ICO.listo} Listo</button></div></div>`;
+      }
+      if (!ed) h += tarjetaFaseFinal(t);
+      for (const fase of ['dieciseisavos', 'octavos', 'cuartos', 'semi', 'tercero', 'final']) {
+        const ps = ordenados(t).filter(p => p.fase === fase);
+        if (ps.length) h += `<div class="seccion">${FASE[fase]}</div>` + ps.map(tarjetaPartido).join('');
+      }
+      const jornadas = [...new Set(liga.map(p => p.jornada))].sort((a, b) => a - b);
+      for (const j of jornadas) {
+        const ps = ordenados(t).filter(p => p.fase === 'liga' && p.jornada === j);
+        const juegan = new Set(); ps.forEach(p => { juegan.add(p.local); juegan.add(p.visita); });
+        const descansa = cfg.formato === 'grupos' ? [] : t.equipos.filter(e => !juegan.has(e.id));
+        h += `<div class="seccion">Jornada ${j}${ed ? ` <button class="chip" data-progj="${j}">Programar fecha</button>` : ''}</div>` + ps.map(tarjetaPartido).join('') +
+          (descansa.length ? `<p class="nota" style="margin:-2px 4px 8px">Descansa: ${descansa.map(e => esc(e.nombre)).join(', ')}</p>` : '');
+      }
+      const empezado = t.partidos.some(p => p.estado !== 'pendiente');
+      const faltan = t.equipos.some(e => !liga.some(p => p.local === e.id || p.visita === e.id));
+      if (!ed && !empezado && (liga.length || t.llave)) h += `<button class="btn suave ancho" id="regen" style="margin-top:12px">${cfg.formato === 'eliminacion' ? 'Rehacer la llave' : 'Rehacer calendario'}${faltan && cfg.formato !== 'eliminacion' ? ' (hay equipos nuevos)' : ''}</button>`;
+      else if (!ed && faltan) h += `<p class="nota">Hay equipos que no están en el calendario. Puedes agregar sus partidos con el lápiz (editar calendario).</p>`;
+    }
+    $view.innerHTML = h;
+    enlazarPartidos();
+    $$('[data-editar]').forEach(b => { b.onclick = () => hojaEditarPartido(partido(b.dataset.editar)); });
+    enlazarFaseFinal();
+    $$('[data-progj]').forEach(b => { b.onclick = () => hojaProgramarJornada(+b.dataset.progj); });
+    $('#edCal').onclick = () => { nav.editarCal = !nav.editarCal; render(); };
+    if ($('#arbLinks')) $('#arbLinks').onclick = () => hojaLinkArbitro([]);
+    if ($('#listoEd')) $('#listoEd').onclick = () => { nav.editarCal = false; render(); };
+    if ($('#addP')) $('#addP').onclick = () => hojaEditarPartido(null);
+    const gen = $('#gen');
+    if (gen) gen.onclick = () => generarCalendario();
+    if ($('#genOrden')) $('#genOrden').onclick = () => {
+      const err = T.generarCalendario(t, t.equipos.map(e => e.id));
+      if (err) { toast(err); return; }
+      guardar(true); render(); toast('Llave armada.');
+    };
+    if ($('#sortear')) $('#sortear').onclick = () => { T.sortearGrupos(t, false); guardar(); render(); toast('Grupos sorteados.'); };
+    if ($('#aMano')) $('#aMano').onclick = () => { nav.editarCal = true; render(); hojaEditarPartido(null); };
+    const re = $('#regen');
+    if (re) re.onclick = async () => {
+      if (await confirmar('Se borrará el calendario actual (con fechas y cambios hechos a mano) y se hará uno nuevo con los equipos inscritos.', 'Rehacer')) {
+        t.partidos = []; delete t.llave; guardar(true); render();
+      }
+    };
+  }
+
+  function opcionesEquipo(sel) {
+    return torneo().equipos.map(e => `<option value="${esc(e.id)}" ${e.id === sel ? 'selected' : ''}>${esc(e.nombre)}</option>`).join('');
+  }
+
+  // Crear o editar un partido a mano.
+  function hojaEditarPartido(p) {
+    const t = torneo();
+    if (t.equipos.length < 2) { toast('Necesitas al menos 2 equipos.'); return; }
+    const nuevo = !p;
+    const jugado = p && p.estado !== 'pendiente';
+    const ligaJ = t.partidos.filter(x => x.fase === 'liga').map(x => x.jornada);
+    const ultJ = ligaJ.length ? Math.max.apply(null, ligaJ) : 1;
+    const st = {
+      fase: p ? p.fase : 'liga',
+      jornada: p ? p.jornada : ultJ,
+      local: p ? p.local : t.equipos[0].id,
+      visita: p ? p.visita : t.equipos[1].id,
+      fecha: p && p.fecha ? p.fecha : '',
+      lugar: p && p.lugar ? p.lugar : ''
+    };
+    const hermanos = () => p ? ordenados(t).filter(x => x.fase === p.fase && x.jornada === p.jornada) : [];
+    const dibujar = (pn) => {
+      const enLiga = st.fase === 'liga';
+      const her = hermanos(); const pos = her.indexOf(p);
+      pn.innerHTML = `<h3>${nuevo ? 'Agregar partido' : 'Editar partido'}</h3>
+        ${jugado ? `<p class="nota" style="margin:0 0 10px">Este partido ${p.estado === 'envivo' ? 'está en juego' : 'ya se jugó'}: los equipos no se pueden cambiar.</p>` : ''}
+        <label class="campo">Local<select id="pL" ${jugado ? 'disabled' : ''}>${opcionesEquipo(st.local)}</select></label>
+        <button class="btn suave ancho" id="pSwap" ${jugado ? 'disabled' : ''} style="margin:-4px 0 12px">⇅ Intercambiar local y visitante</button>
+        <label class="campo">Visitante<select id="pV" ${jugado ? 'disabled' : ''}>${opcionesEquipo(st.visita)}</select></label>
+        ${enLiga ? `<label class="campo">Jornada<input id="pJ" type="number" inputmode="numeric" min="1" max="99" value="${st.jornada}"></label>` : `<p class="nota">${esc(FASE[st.fase])}</p>`}
+        <div class="dos"><label class="campo">Día<input id="pF" type="date" value="${esc(st.fecha.slice(0, 10))}"></label>
+        <label class="campo">Hora<input id="pH" type="time" value="${esc(st.fecha.slice(11, 16))}"></label></div>
+        <label class="campo">Cancha o lugar (opcional)<input id="pLu" maxlength="40" value="${esc(st.lugar)}" placeholder="Ej.: Coliseo del colegio"></label>
+        ${!nuevo && her.length > 1 ? `<div class="fila-btns" style="margin-bottom:10px"><button class="btn suave" id="pArr" ${pos <= 0 ? 'disabled' : ''}>↑ Jugar antes</button><button class="btn suave" id="pAba" ${pos >= her.length - 1 ? 'disabled' : ''}>↓ Jugar después</button></div>` : ''}
+        <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn verde" data-ok>${nuevo ? 'Agregar' : 'Guardar'}</button></div>
+        ${!nuevo && !jugado ? `<button class="btn rojo ancho" id="pDel" style="margin-top:10px">${ICO.borrar} Borrar partido</button>` : ''}`;
+      const leer = () => {
+        if (!jugado) { st.local = $('#pL', pn).value; st.visita = $('#pV', pn).value; }
+        if ($('#pJ', pn)) { const v = parseInt($('#pJ', pn).value, 10); st.jornada = isNaN(v) ? st.jornada : Math.max(1, Math.min(99, v)); }
+        const f = $('#pF', pn).value, hh = $('#pH', pn).value;
+        st.fecha = /^\d{4}-\d{2}-\d{2}$/.test(f) ? (/^\d{2}:\d{2}$/.test(hh) ? f + 'T' + hh : f) : '';
+        st.lugar = $('#pLu', pn).value.trim().slice(0, 40);
+      };
+      $('#pSwap', pn).onclick = () => { leer(); const x = st.local; st.local = st.visita; st.visita = x; dibujar(pn); };
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      const mover = (d) => {
+        const her2 = hermanos(); const i = her2.indexOf(p), o = her2[i + d];
+        if (!o) return;
+        // intercambiar su posición en la lista y, si ambos tienen hora, también la hora
+        const a = t.partidos.indexOf(p), b = t.partidos.indexOf(o);
+        t.partidos[a] = o; t.partidos[b] = p;
+        if (p.fecha && o.fecha) { const f = p.fecha; p.fecha = o.fecha; o.fecha = f; st.fecha = p.fecha; }
+        guardar(); render(); dibujar(pn);
+      };
+      if ($('#pArr', pn)) $('#pArr', pn).onclick = () => mover(-1);
+      if ($('#pAba', pn)) $('#pAba', pn).onclick = () => mover(1);
+      if ($('#pDel', pn)) $('#pDel', pn).onclick = async () => {
+        if (await confirmar(`Se borrará ${nombreEq(p.local)} vs ${nombreEq(p.visita)}.`, 'Borrar', true)) {
+          t.partidos = t.partidos.filter(x => x !== p); guardar(true); render();
+        }
+      };
+      pn.querySelector('[data-ok]').onclick = async () => {
+        leer();
+        if (st.local === st.visita) { toast('Un equipo no puede jugar contra sí mismo.'); return; }
+        // avisos (no bloquean)
+        const avisos = [];
+        if (st.fase === 'liga') {
+          const otros = t.partidos.filter(x => x !== p && x.fase === 'liga');
+          if (otros.some(x => [x.local, x.visita].sort().join() === [st.local, st.visita].sort().join())) avisos.push('Estos equipos ya se enfrentan en otra jornada.');
+          const misma = otros.filter(x => x.jornada === st.jornada);
+          for (const e of [st.local, st.visita]) if (misma.some(x => x.local === e || x.visita === e)) avisos.push(nombreEq(e) + ' ya juega en la jornada ' + st.jornada + '.');
+        }
+        if (avisos.length) {
+          cerrarHoja();
+          if (!(await confirmar(avisos.join(' ') + ' ¿Guardar de todas formas?', 'Guardar'))) return;
+        }
+        let q = p;
+        if (nuevo) { q = T.nuevoPartido('liga', st.jornada, st.local, st.visita); t.partidos.push(q); }
+        if (!jugado) { q.local = st.local; q.visita = st.visita; }
+        if (st.fase === 'liga') q.jornada = st.jornada;
+        if (t.config.formato === 'grupos' && q.fase === 'liga') {
+          const a = equipo(q.local), b = equipo(q.visita);
+          if (a && b && a.grupo && a.grupo === b.grupo) q.grupo = a.grupo; else delete q.grupo;
+        }
+        if (st.fecha) q.fecha = st.fecha; else delete q.fecha;
+        if (st.lugar) q.lugar = st.lugar; else delete q.lugar;
+        guardar(true); cerrarHoja(); render();
+        toast(nuevo ? 'Partido agregado.' : 'Partido actualizado.');
+      };
+    };
+    abrirHoja('', dibujar);
+  }
+
+  // Poner día, hora de inicio y cancha a toda una jornada (horas seguidas).
+  function hojaProgramarJornada(j) {
+    const t = torneo();
+    const ps = ordenados(t).filter(p => p.fase === 'liga' && p.jornada === j);
+    const pend = ps.filter(p => p.estado === 'pendiente');
+    const prim = ps.find(p => p.fecha) || {};
+    const durDef = t.config.minutosTiempo * 2 + 20;
+    abrirHoja(`<h3>Programar jornada ${j}</h3>
+      <p class="nota" style="margin:0 0 10px">Se ponen el día y la hora a los ${pend.length} partidos pendientes, uno tras otro en el orden en que aparecen.</p>
+      <div class="dos"><label class="campo">Día<input id="jF" type="date" value="${esc((prim.fecha || '').slice(0, 10))}"></label>
+      <label class="campo">Hora del primero<input id="jH" type="time" value="${esc((prim.fecha || '').slice(11, 16) || '14:00')}"></label></div>
+      <label class="campo">Minutos entre un partido y el siguiente<input id="jM" type="number" inputmode="numeric" min="0" max="300" value="${durDef}"></label>
+      <label class="campo">Cancha o lugar (opcional)<input id="jL" maxlength="40" value="${esc(prim.lugar || '')}"></label>
+      <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn verde" data-ok ${pend.length ? '' : 'disabled'}>Programar</button></div>
+      <button class="btn suave ancho" id="jQuitar" style="margin-top:10px">Quitar fechas de esta jornada</button>`, (pn) => {
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      $('#jQuitar', pn).onclick = () => { pend.forEach(p => { delete p.fecha; }); guardar(true); cerrarHoja(); render(); };
+      pn.querySelector('[data-ok]').onclick = () => {
+        const f = $('#jF', pn).value, hh = $('#jH', pn).value;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(f)) { toast('Elige el día.'); return; }
+        const paso = Math.max(0, Math.min(300, parseInt($('#jM', pn).value, 10) || 0));
+        const lugar = $('#jL', pn).value.trim().slice(0, 40);
+        let ini = /^\d{2}:\d{2}$/.test(hh) ? new Date(f + 'T' + hh) : null;
+        for (const p of pend) {
+          if (ini) {
+            const d = new Date(ini.getTime());
+            const dd = (n) => String(n).padStart(2, '0');
+            p.fecha = d.getFullYear() + '-' + dd(d.getMonth() + 1) + '-' + dd(d.getDate()) + 'T' + dd(d.getHours()) + ':' + dd(d.getMinutes());
+            ini = new Date(ini.getTime() + paso * 60000);
+          } else p.fecha = f;
+          if (lugar) p.lugar = lugar;
+        }
+        guardar(true); cerrarHoja(); render(); toast('Jornada ' + j + ' programada.');
+      };
+    });
+  }
+
+  function generarCalendario() {
+    const t = torneo();
+    if (t.equipos.length < 2) { toast('Necesitas al menos 2 equipos.'); return; }
+    // orden aleatorio para que el sorteo sea justo
+    const ids = t.equipos.map(e => e.id).sort(() => Math.random() - 0.5);
+    const err = T.generarCalendario(t, ids);
+    if (err) { toast(err); render(); return; }
+    guardar(true); render();
+    toast(t.config.formato === 'eliminacion' ? 'Llave sorteada.' : 'Calendario listo: ' + t.partidos.length + ' partidos.');
+  }
+
+  // ---------- Equipos ----------
+  function vistaEquipos() {
+    const t = torneo();
+    cabecera('Equipos', t.nombre);
+    const lista = t.equipos.map(e => `<button class="eq-fila" data-eq="${esc(e.id)}">${ES.html(e, 40)}<div class="nom"><b>${esc(e.nombre)}</b><span>${(e.jugadores || []).length} jugador${(e.jugadores || []).length === 1 ? '' : 'es'}</span></div>${ICO.chev}</button>`).join('');
+    $view.innerHTML = (t.equipos.length ? `<div class="lista-eq">${lista}</div>` :
+      `<div class="vacio-msg"><strong>Aún no hay equipos</strong>Agrega cada equipo con su nombre, escudo y jugadores.</div>`) +
+      `<button class="btn naranja ancho" id="nuevoEq" style="margin-top:14px">${ICO.mas} Agregar equipo</button>`;
+    $$('[data-eq]').forEach(b => { b.onclick = () => abrir({ tipo: 'equipo', id: b.dataset.eq }); });
+    $('#nuevoEq').onclick = () => {
+      const empezado = t.partidos.some(p => p.estado !== 'pendiente');
+      const e = { id: T.uid(), nombre: 'Equipo ' + (t.equipos.length + 1), escudo: null, jugadores: [] };
+      e.escudo = ES.proponer(e.nombre, 0);
+      e.nuevo = true;
+      t.equipos.push(e); guardar();
+      abrir({ tipo: 'equipo', id: e.id });
+      if (t.partidos.length) toast(empezado ? 'El torneo ya empezó: este equipo no entrará al calendario.' : 'Recuerda rehacer el calendario en Partidos.', 4500);
+    };
+  }
+
+  function vistaEquipo(id) {
+    const t = torneo(), e = equipo(id);
+    if (!e) { nav.pila.pop(); render(); return; }
+    cabecera(e.nombre, 'Equipo');
+    const max = t.config.maxJugadores;
+    const n = e.jugadores.length;
+    $view.innerHTML = `
+      <div class="tarjeta">
+        <label class="campo">Nombre del equipo<input id="nomEq" maxlength="40" value="${esc(e.nuevo ? '' : e.nombre)}" placeholder="${esc(e.nombre)}"></label>
+        ${t.config.formato === 'grupos' ? `<div class="paso-t">Grupo</div><div class="chips">${T.nombresGrupos(t).map(g => `<button class="chip ${e.grupo === g ? 'on' : ''}" data-grupo="${g}" ${t.partidos.some(p => p.fase === 'liga') ? 'disabled' : ''}>Grupo ${g}</button>`).join('')}</div>` : ''}
+        <div class="escudo-editor"><div class="prev" id="prevEsc">${ES.html(e, 80)}</div>
+          <div class="fila-btns" style="flex:1">
+            <button class="btn suave" id="escProp">Proponer</button>
+            <button class="btn suave" id="escEdit">Editar</button>
+            <button class="btn suave" id="escFoto">Foto</button>
+            <button class="btn suave" id="escNada">En blanco</button>
+          </div></div>
+      </div>
+      ${t.inscripciones && t.inscripciones[e.id] ? `<div class="tarjeta borde-edit" style="display:flex;gap:10px;align-items:center"><b style="flex:1">Llegó la inscripción del delegado</b><button class="btn naranja" id="verIns">Revisar</button></div>` : ''}
+      <div class="seccion">Jugadores <span class="cuenta ${n > max ? 'mal' : ''}">${n}/${max}</span></div>
+      <div class="fila-btns" style="margin-bottom:10px"><button class="btn suave" id="linkIns">${ICO.compartir} ${linkDeEquipo(t, e.id) ? 'Reenviar link de inscripción' : 'Link de inscripción'}</button>${n ? `<button class="btn suave" id="verTarj">${ICO.foto} Tarjetas</button>` : ''}</div>
+      <div class="tarjeta">
+        <div class="fila-btns" style="margin-bottom:10px">
+          <button class="btn" id="jDictar">${ICO.mic} Dictar</button>
+          <button class="btn" id="jFoto">${ICO.camara} Planilla</button>
+          <button class="btn suave" id="jPegar">${ICO.texto} Pegar lista</button>
+        </div>
+        <div id="listaJug">${e.jugadores.map(filaJugador).join('')}</div>
+        <div class="jug" style="border:0"><input class="num" id="nNum" inputmode="numeric" maxlength="3" placeholder="#"><input id="nNom" maxlength="60" placeholder="Nombre del jugador" enterkeyhint="done"><button class="mini arq" id="nArq" title="Arquero">A</button><button class="mini" id="nAdd" aria-label="Agregar">${ICO.mas}</button></div>
+        <p class="nota">${fam() === 'goles' ? 'Toca <b>A</b> para marcar a los arqueros. ' : ''}Este torneo admite hasta ${max} jugadores por equipo (puedes cambiarlo en Ajustes).</p>
+      </div>
+      <button class="btn rojo ancho" id="delEq" style="margin-top:6px">${ICO.borrar} Eliminar equipo</button>`;
+
+    const nom = $('#nomEq');
+    nom.oninput = () => {
+      const v = nom.value.trim();
+      const viejo = e.nombre;
+      e.nombre = v || viejo;
+      if (v) delete e.nuevo;
+      // si el escudo es la propuesta automática con iniciales, actualiza las iniciales
+      if (v && e.escudo && e.escudo.tipo === 'gen' && e.escudo.texto === ES.iniciales(viejo)) {
+        e.escudo.texto = ES.iniciales(v); $('#prevEsc').innerHTML = ES.html(e, 80);
+      }
+      $title.textContent = e.nombre; guardar();
+    };
+    let semilla = 0;
+    $('#escProp').onclick = () => { semilla++; e.escudo = ES.proponer(e.nombre, semilla); guardar(); $('#prevEsc').innerHTML = ES.html(e, 80); };
+    $('#escNada').onclick = () => { e.escudo = null; guardar(); $('#prevEsc').innerHTML = ES.html(e, 80); };
+    $('#escEdit').onclick = () => editorEscudo(e);
+    $('#escFoto').onclick = async () => {
+      try {
+        const img = await obtenerImagen('Escudo del equipo');
+        if (!img) return;
+        const src = await redimensionar(img, 320, true);
+        e.escudo = { tipo: 'img', src: src }; guardar(); $('#prevEsc').innerHTML = ES.html(e, 80);
+      } catch (err) { toast(err.message); }
+    };
+
+    const listaJ = $('#listaJug');
+    const enlazarJug = () => {
+      $$('.jug[data-j]', listaJ).forEach(row => {
+        const j = e.jugadores.find(x => x.id === row.dataset.j);
+        if (!j) return;
+        row.querySelector('.num').oninput = (ev) => { const v = ev.target.value.replace(/\D/g, ''); j.numero = v === '' ? null : parseInt(v, 10); guardar(); };
+        row.querySelector('.nomj').oninput = (ev) => { j.nombre = ev.target.value.trim() || j.nombre; guardar(); };
+        row.querySelector('.arq').onclick = (ev) => { j.arquero = !j.arquero; ev.currentTarget.classList.toggle('on', j.arquero); guardar(); };
+        row.querySelector('.fotoj').onclick = () => hojaFotoJugador(e, j);
+        row.querySelector('.del').onclick = async () => {
+          const usado = torneo().partidos.some(p => p.eventos.some(x => x.jugador === j.id || x.asistencia === j.id));
+          if (await confirmar(usado ? `${j.nombre} tiene goles o tarjetas registrados. Si lo borras, esos registros quedarán sin nombre.` : `¿Quitar a ${j.nombre}?`, 'Quitar', true)) {
+            e.jugadores = e.jugadores.filter(x => x.id !== j.id); guardar(); render();
+          }
+        };
+      });
+    };
+    enlazarJug();
+    $$('[data-grupo]').forEach(b => { b.onclick = () => { e.grupo = b.dataset.grupo; guardar(); $$('[data-grupo]').forEach(x => x.classList.toggle('on', x === b)); }; });
+    let nArq = false;
+    $('#nArq').onclick = (ev) => { nArq = !nArq; ev.currentTarget.classList.toggle('on', nArq); };
+    const agregar = () => {
+      const nombre = $('#nNom').value.trim();
+      if (!nombre) { $('#nNom').focus(); return; }
+      const num = $('#nNum').value.replace(/\D/g, '');
+      agregarJugadores(e, [{ numero: num === '' ? null : parseInt(num, 10), nombre: PL.titulo(nombre), arquero: nArq }]);
+      render();
+      setTimeout(() => { const i = $('#nNum'); if (i) i.focus(); }, 30);
+    };
+    $('#nAdd').onclick = agregar;
+    $('#nNom').onkeydown = (ev) => { if (ev.key === 'Enter') agregar(); };
+    $('#jPegar').onclick = () => hojaTexto(e);
+    $('#linkIns').onclick = () => hojaLinkInscripcion(e);
+    if ($('#verIns')) $('#verIns').onclick = () => hojaInscripcion(e);
+    if ($('#verTarj')) $('#verTarj').onclick = () => abrir({ tipo: 'tarjetas', id: e.id });
+    $('#jDictar').onclick = () => hojaDictado(e);
+    $('#jFoto').onclick = () => leerFotoPlanilla(e);
+    $('#delEq').onclick = async () => {
+      const usa = t.partidos.filter(p => p.local === e.id || p.visita === e.id);
+      if (usa.some(p => p.estado !== 'pendiente')) { toast('Este equipo ya jugó partidos: no se puede eliminar.'); return; }
+      if (await confirmar(`Se eliminará ${e.nombre}${usa.length ? ' y sus partidos pendientes (rehaz el calendario después)' : ''}.`, 'Eliminar', true)) {
+        t.partidos = t.partidos.filter(p => usa.indexOf(p) < 0);
+        t.equipos = t.equipos.filter(x => x.id !== e.id);
+        guardar(true); nav.pila.pop(); render();
+      }
+    };
+  }
+
+  function filaJugador(j) {
+    return `<div class="jug" data-j="${esc(j.id)}"><button class="mini fotoj" aria-label="Foto y tarjeta">${j.foto ? `<img src="${esc(j.foto)}" alt="">` : ICO.foto}</button><input class="num" inputmode="numeric" maxlength="3" value="${j.numero == null ? '' : esc(j.numero)}" placeholder="#"><input class="nomj" maxlength="60" value="${esc(j.nombre)}"><button class="mini arq ${j.arquero ? 'on' : ''}" title="Arquero">A</button><button class="mini del" aria-label="Quitar">${ICO.borrar}</button></div>`;
+  }
+
+  function hojaFotoJugador(e, j) {
+    abrirHoja(`<h3>${esc(j.nombre)}</h3>
+      <div style="display:flex;gap:14px;align-items:center;margin-bottom:12px"><div class="foto-grande">${j.foto ? `<img src="${esc(j.foto)}" alt="">` : ICO.foto}</div>
+      <p class="nota" style="margin:0;flex:1">La foto sale en su tarjeta de jugador y en el monitor. Usa una foto de frente, de la cintura para arriba.</p></div>
+      <div class="fila-btns"><button class="btn" data-f>${ICO.camara} ${j.foto ? 'Cambiar foto' : 'Poner foto'}</button>${j.foto ? '<button class="btn claro" data-q>Quitar</button>' : ''}</div>
+      <button class="btn naranja ancho" data-t style="margin-top:10px">Ver su tarjeta</button>`, (pn) => {
+      pn.querySelector('[data-f]').onclick = async () => {
+        try {
+          const img = await obtenerImagen('Foto de ' + j.nombre);
+          if (!img) return;
+          j.foto = await Tarjeta.recortarFoto(img); guardar(); cerrarHoja(); render(); toast('Foto guardada.');
+        } catch (err) { toast(err.message); }
+      };
+      if (pn.querySelector('[data-q]')) pn.querySelector('[data-q]').onclick = () => { delete j.foto; guardar(); cerrarHoja(); render(); };
+      pn.querySelector('[data-t]').onclick = () => { cerrarHoja(); abrir({ tipo: 'jugador', id: j.id }); };
+    });
+  }
+
+
+  async function vistaTarjetas(eid) {
+    const t = torneo(), e = equipo(eid);
+    if (!e) { nav.pila.pop(); render(); return; }
+    cabecera('Tarjetas', e.nombre);
+    $view.innerHTML = '<div class="rejilla-tarjetas" id="rej"></div><p class="nota">Toca una tarjeta para ver los logros y el historial del jugador.</p>';
+    const rej = $('#rej');
+    const marca = nav.pila.length;
+    for (const j of e.jugadores) {
+      const info = Tarjeta.datos(t, j.id);
+      const src = await Tarjeta.imagen(info, { foto: j.foto, escudoSrc: srcEscudo(eid), tam: 300 });
+      if (nav.pila.length !== marca || !document.body.contains(rej)) return;
+      const b = document.createElement('button'); b.className = 'mini-tarjeta'; b.innerHTML = `<img src="${src}" alt="Tarjeta de ${esc(j.nombre)}">`;
+      b.onclick = () => abrir({ tipo: 'jugador', id: j.id });
+      rej.appendChild(b);
+    }
+  }
+
+  function srcEscudo(eid) {
+    const eq = equipo(eid);
+    if (eq && eq.escudo && eq.escudo.tipo === 'img') return eq.escudo.src;
+    if (eq && eq.escudo && eq.escudo.tipo === 'gen') return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(ES.svg(eq.escudo, 100));
+    return null;
+  }
+
+  async function vistaJugador(jid) {
+    const t = torneo();
+    const info = Tarjeta.datos(t, jid);
+    if (!info) { nav.pila.pop(); render(); return; }
+    cabecera(info.jugador.nombre, info.equipo.nombre);
+    $view.innerHTML = Tarjeta.perfilHTML(ctx(), info, '') + `<div class="fila-btns" style="margin-top:12px"><button class="btn naranja" id="tjShare">${ICO.compartir} Compartir tarjeta</button><button class="btn suave" id="tjFoto">${ICO.camara} Foto</button></div>`;
+    const marca = nav.pila.length;
+    const src = await Tarjeta.imagen(info, { foto: info.jugador.foto, escudoSrc: srcEscudo(info.equipo.id), tam: 600 });
+    if (nav.pila.length !== marca) return;
+    const im = $('#tarjetaImg'); if (im) im.src = src;
+    $('#tjFoto').onclick = () => hojaFotoJugador(info.equipo, info.jugador);
+    $('#tjShare').onclick = () => compartirImagen(src, 'tarjeta-' + info.jugador.nombre, 'Tarjeta de ' + info.jugador.nombre + ' · ' + t.nombre);
+  }
+
+  async function compartirImagen(dataUrl, nombre, texto) {
+    const archivo = nombre.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) + '.png';
+    try {
+      if (FS && Share) {
+        const w = await FS.writeFile({ path: archivo, data: dataUrl.split(',')[1], directory: 'CACHE' });
+        await Share.share({ title: texto, text: texto, url: w.uri, dialogTitle: 'Compartir' });
+      } else if (!(await compartirArchivoWeb(dataUrl, archivo, 'image/png', texto))) descargar(dataUrl, archivo);
+    } catch (e) { if (!/cancel|abort/i.test(String(e && (e.message || e.name)))) toast('No se pudo compartir la imagen.'); }
+  }
+
+  // Hoja de compartir del sistema con un archivo (Safari en iPhone y Chrome en Android). Devuelve false si no se puede.
+  async function compartirArchivoWeb(src, archivo, tipo, texto) {
+    if (!navigator.share || !navigator.canShare || typeof File === 'undefined') return false;
+    const blob = typeof src === 'string' ? dataUrlABlob(src) : src;
+    const f = new File([blob], archivo, { type: tipo });
+    const datos = { files: [f], title: texto || archivo, text: texto || '' };
+    if (!navigator.canShare({ files: [f] })) return false;
+    try { await navigator.share(datos); } catch (e) {
+      if (!e || e.name !== 'NotAllowedError') throw e;
+      // Safari pide que compartir salga directo de un toque: se ofrece un botón.
+      const url = URL.createObjectURL(blob);
+      abrirHoja(`<h3>Listo para compartir</h3>${/^image\//.test(tipo) ? `<img src="${url}" alt="" style="width:100%;border-radius:12px;margin-bottom:12px">` : `<p>${esc(archivo)}</p>`}
+        <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn naranja" data-si>${ICO.compartir} Compartir</button></div>`, (pn) => {
+        pn.querySelector('[data-no]').onclick = cerrarHoja;
+        pn.querySelector('[data-si]').onclick = () => { navigator.share(datos).catch(() => {}); cerrarHoja(); };
+      }, () => URL.revokeObjectURL(url));
+    }
+    return true;
+  }
+  function dataUrlABlob(u) {
+    const [cab, b64] = u.split(',');
+    const bin = atob(b64), n = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) n[i] = bin.charCodeAt(i);
+    return new Blob([n], { type: (/data:([^;]+)/.exec(cab) || [])[1] || 'application/octet-stream' });
+  }
+  function descargar(href, archivo) {
+    const a = document.createElement('a'); a.href = href; a.download = archivo; document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  function agregarJugadores(e, lista) {
+    let n = 0, rep = 0;
+    for (const j of lista) {
+      if (!j || !j.nombre) continue;
+      const igual = e.jugadores.find(x => x.nombre.toLowerCase() === j.nombre.toLowerCase());
+      if (igual) { if (j.numero != null && igual.numero == null) igual.numero = j.numero; rep++; continue; }
+      e.jugadores.push({ id: T.uid(), numero: j.numero, nombre: j.nombre, arquero: !!j.arquero });
+      n++;
+    }
+    e.jugadores.sort((a, b) => (a.numero == null ? 999 : a.numero) - (b.numero == null ? 999 : b.numero));
+    guardar();
+    const max = torneo().config.maxJugadores;
+    if (n || rep) toast(`${n} jugador${n === 1 ? '' : 'es'} agregado${n === 1 ? '' : 's'}${rep ? ` · ${rep} ya estaba${rep === 1 ? '' : 'n'}` : ''}${e.jugadores.length > max ? ` · ojo: pasan de ${max}` : ''}`);
+    return n;
+  }
+
+  // Revisión antes de guardar una lista (dictado, texto o planilla).
+  function hojaRevision(e, lista, titulo, extra) {
+    if (!lista.length) { toast('No encontré jugadores. Intenta de nuevo.'); return; }
+    const filas = () => lista.map((j, i) => `<div class="jug" data-i="${i}"><input class="num" inputmode="numeric" maxlength="3" value="${j.numero == null ? '' : esc(j.numero)}" placeholder="#"><input class="nomj" maxlength="60" value="${esc(j.nombre)}"><button class="mini arq ${j.arquero ? 'on' : ''}">A</button><button class="mini del">${ICO.borrar}</button></div>`).join('');
+    abrirHoja(`<h3>${esc(titulo)}</h3>${extra || ''}<p class="nota" style="margin:0 0 8px">Corrige lo que haga falta antes de guardar.</p><div id="rev">${filas()}</div>
+      <div class="fila-btns" style="margin-top:12px"><button class="btn claro" data-no>Cancelar</button><button class="btn verde" data-ok>Guardar ${lista.length}</button></div>`, (p) => {
+      const enlazar = () => {
+        $$('.jug', p).forEach(r => {
+          const j = lista[+r.dataset.i];
+          r.querySelector('.num').oninput = (ev) => { const v = ev.target.value.replace(/\D/g, ''); j.numero = v === '' ? null : parseInt(v, 10); };
+          r.querySelector('.nomj').oninput = (ev) => { j.nombre = ev.target.value.trim(); };
+          r.querySelector('.arq').onclick = (ev) => { j.arquero = !j.arquero; ev.currentTarget.classList.toggle('on', j.arquero); };
+          r.querySelector('.del').onclick = () => { lista.splice(+r.dataset.i, 1); $('#rev', p).innerHTML = filas(); p.querySelector('[data-ok]').textContent = 'Guardar ' + lista.length; enlazar(); };
+        });
+      };
+      enlazar();
+      p.querySelector('[data-no]').onclick = cerrarHoja;
+      p.querySelector('[data-ok]').onclick = () => {
+        const usarNombre = p.querySelector('#usarNombre');
+        if (usarNombre && usarNombre.checked && usarNombre.value) { e.nombre = usarNombre.value; delete e.nuevo; }
+        agregarJugadores(e, lista.map(j => ({ numero: j.numero, nombre: PL.titulo(j.nombre || ''), arquero: j.arquero })).filter(j => j.nombre));
+        cerrarHoja(); render();
+      };
+    });
+  }
+
+  function hojaTexto(e) {
+    abrirHoja(`<h3>Pegar lista</h3><label class="campo">Un jugador por línea: número y nombre<textarea id="txtL" placeholder="1 Kevin Ríos arquero&#10;7 Juan Pérez&#10;10 Andrés Gil"></textarea></label>
+      <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn" data-ok>Revisar</button></div>`, (p) => {
+      p.querySelector('[data-no]').onclick = cerrarHoja;
+      p.querySelector('[data-ok]').onclick = () => { const l = PL.parseLista($('#txtL', p).value); hojaRevision(e, l, 'Revisar lista'); };
+    });
+  }
+
+  function hojaDictado(e) {
+    let texto = '';
+    const pintar = (p) => {
+      const l = PL.parseLista(texto);
+      $('#dicTxt', p).textContent = texto || 'Toca «Dictar» y di, por ejemplo: «número 7 Juan Pérez, siguiente, número 1 Kevin Ríos arquero».';
+      p.querySelector('[data-ok]').disabled = !l.length;
+      p.querySelector('[data-ok]').textContent = l.length ? `Revisar ${l.length}` : 'Revisar';
+    };
+    abrirHoja(`<h3>Dictar jugadores</h3><div class="tarjeta" id="dicTxt" style="min-height:90px;font-size:15px"></div>
+      <div class="fila-btns"><button class="btn naranja" data-dic>${ICO.mic} Dictar</button><button class="btn suave" data-limp>Borrar</button></div>
+      <div class="fila-btns" style="margin-top:10px"><button class="btn claro" data-no>Cancelar</button><button class="btn" data-ok disabled>Revisar</button></div>`, (p) => {
+      pintar(p);
+      p.querySelector('[data-dic]').onclick = async () => {
+        try {
+          const r = await PL.dictar();
+          if (r) { texto = (texto ? texto + ', ' : '') + r; pintar(p); }
+        } catch (err) { toast(err.message || String(err)); }
+      };
+      p.querySelector('[data-limp]').onclick = () => { texto = ''; pintar(p); };
+      p.querySelector('[data-no]').onclick = cerrarHoja;
+      p.querySelector('[data-ok]').onclick = () => hojaRevision(e, PL.parseLista(texto), 'Revisar dictado');
+    });
+  }
+
+  async function leerFotoPlanilla(e) {
+    if (!db.gemini) {
+      const ir2 = await confirmar('Para leer la letra de la planilla se usa Gemini (Google) con tu propia clave gratuita. Agrégala en Ajustes.', 'Ir a Ajustes');
+      if (ir2) ir('ajustes');
+      return;
+    }
+    let img;
+    try { img = await obtenerImagen('Planilla del equipo'); } catch (err) { toast(err.message); return; }
+    if (!img) return;
+    abrirHoja('<h3>Leyendo la planilla</h3><div class="cargando">Gemini está leyendo la letra…</div><p class="nota">Necesita internet. Tarda unos segundos.</p>');
+    try {
+      const url = await redimensionar(img, 1600, false);
+      const b64 = url.split(',')[1];
+      const r = await PL.leerPlanilla(b64, 'image/jpeg', db.gemini, db.modelo);
+      cerrarHoja();
+      const extra = r.equipo && (e.nuevo || r.equipo.toLowerCase() !== e.nombre.toLowerCase())
+        ? `<label class="interruptor" style="border:0;margin-bottom:6px">Usar «${esc(r.equipo)}» como nombre del equipo<input type="checkbox" id="usarNombre" value="${esc(r.equipo)}" ${e.nuevo ? 'checked' : ''}></label>` : '';
+      hojaRevision(e, r.jugadores, 'Jugadores leídos', extra);
+    } catch (err) {
+      cerrarHoja();
+      toast(err.message || 'No se pudo leer la planilla.', 6000);
+    }
+  }
+
+  function editorEscudo(e) {
+    const base = e.escudo && e.escudo.tipo === 'gen' ? Object.assign({}, e.escudo) : ES.proponer(e.nombre, 0);
+    const chips = (obj, campo) => Object.keys(obj).map(k => `<button class="chip ${base[campo] === k ? 'on' : ''}" data-c="${campo}" data-v="${k}">${esc(obj[k].n)}</button>`).join('');
+    const colores = (campo) => ES.COLORES.map(c => `<button class="color ${base[campo] === c.c ? 'on' : ''}" style="background:${c.c}" data-c="${campo}" data-v="${c.c}" aria-label="${esc(c.n)}"></button>`).join('');
+    const pintar = (p) => {
+      $('#escPrev', p).innerHTML = ES.svg(base, 110);
+      $$('[data-c]', p).forEach(b => b.classList.toggle('on', base[b.dataset.c] === b.dataset.v));
+    };
+    abrirHoja(`<h3>Escudo</h3><div id="escPrev" style="display:grid;place-items:center;margin-bottom:10px"></div>
+      <label class="campo">Letras (máx. 3)<input id="escTxt" maxlength="3" value="${esc(base.texto)}"></label>
+      <div class="paso-t">Forma</div><div class="chips">${chips(ES.FORMAS, 'forma')}</div>
+      <div class="paso-t">Diseño</div><div class="chips">${chips(ES.PATRONES, 'patron')}</div>
+      <div class="paso-t">Figura</div><div class="chips">${chips(ES.EMBLEMAS, 'emblema')}</div>
+      <div class="paso-t">Color principal</div><div class="colores">${colores('c1')}</div>
+      <div class="paso-t">Color del diseño</div><div class="colores">${colores('c2')}</div>
+      <div class="paso-t">Color de letras y borde</div><div class="colores">${colores('c3')}</div>
+      <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn verde" data-ok>Usar este escudo</button></div>`, (p) => {
+      pintar(p);
+      $$('[data-c]', p).forEach(b => { b.onclick = () => { base[b.dataset.c] = b.dataset.v; pintar(p); }; });
+      $('#escTxt', p).oninput = (ev) => { base.texto = ev.target.value.toUpperCase(); pintar(p); };
+      p.querySelector('[data-no]').onclick = cerrarHoja;
+      p.querySelector('[data-ok]').onclick = () => { e.escudo = base; guardar(); cerrarHoja(); render(); };
+    });
+  }
+
+  // ---------- Imágenes ----------
+  function obtenerImagen(titulo) {
+    if (Camara) {
+      return Camara.getPhoto({
+        quality: 85, resultType: 'base64', source: 'PROMPT', width: 1800, correctOrientation: true,
+        promptLabelHeader: titulo, promptLabelPhoto: 'Elegir de la galería', promptLabelPicture: 'Tomar foto', promptLabelCancel: 'Cancelar'
+      }).then(f => 'data:image/' + (f.format === 'png' ? 'png' : 'jpeg') + ';base64,' + f.base64String)
+        .catch(err => { if (/cancel/i.test(String(err && err.message))) return null; throw new Error('No se pudo abrir la cámara: ' + (err && err.message)); });
+    }
+    return new Promise((res) => {
+      const inp = $('#archivo');
+      inp.value = '';
+      inp.onchange = () => {
+        const f = inp.files && inp.files[0];
+        if (!f) { res(null); return; }
+        const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(null); fr.readAsDataURL(f);
+      };
+      inp.click();
+    });
+  }
+
+  function redimensionar(dataUrl, max, cuadrado) {
+    return new Promise((res, rej) => {
+      const im = new Image();
+      im.onload = () => {
+        let w = im.naturalWidth, h = im.naturalHeight;
+        const c = document.createElement('canvas');
+        if (cuadrado) {
+          const k = Math.min(1, max / Math.max(w, h));
+          const lw = Math.round(w * k), lh = Math.round(h * k), lado = Math.max(lw, lh);
+          c.width = lado; c.height = lado;
+          c.getContext('2d').drawImage(im, (lado - lw) / 2, (lado - lh) / 2, lw, lh);
+          let u = c.toDataURL('image/webp', 0.85);
+          if (!/^data:image\/webp/.test(u)) u = c.toDataURL('image/png');
+          res(u);
+        } else {
+          const k = Math.min(1, max / Math.max(w, h));
+          c.width = Math.round(w * k); c.height = Math.round(h * k);
+          const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+          ctx.drawImage(im, 0, 0, c.width, c.height);
+          res(c.toDataURL('image/jpeg', 0.85));
+        }
+      };
+      im.onerror = () => rej(new Error('La imagen no se pudo abrir.'));
+      im.src = dataUrl;
+    });
+  }
+
+  // ---------- Partido ----------
+  function transcurrido(p) {
+    const r = p.reloj;
+    const cfg = torneo().config;
+    const s = r.transcurrido + (r.corriendo && r.desde ? (Date.now() - r.desde) / 1000 : 0);
+    const dur = T.duracionTiempo(cfg, r.tiempo);
+    return cfg.relojDescendente !== false && dur > 0 ? Math.min(s, dur) : s;
+  }
+  // ¿Terminó el periodo actual? (reloj regresivo en cero, o terminado a mano en el fútbol)
+  function periodoAcabado(p) {
+    const cfg = torneo().config;
+    const dur = T.duracionTiempo(cfg, p.reloj.tiempo);
+    if (p.reloj.terminado) return true;
+    return cfg.relojDescendente !== false && dur > 0 && transcurrido(p) >= dur;
+  }
+
+  function pausar(p) {
+    if (!p.reloj.corriendo) return;
+    p.reloj.transcurrido = transcurrido(p); p.reloj.corriendo = false; p.reloj.desde = null;
+  }
+  function reanudar(p) {
+    if (p.reloj.corriendo || periodoAcabado(p)) return;
+    p.reloj.corriendo = true; p.reloj.desde = Date.now();
+  }
+
+  function registrar(p, ev) {
+    const cfg = torneo().config;
+    const seg = Math.floor(transcurrido(p));
+    const e = Object.assign({ id: T.uid(), tiempo: p.reloj.tiempo, seg: seg, abs: T.absoluto(cfg, p.reloj.tiempo, seg), ts: Date.now() }, ev);
+    if (DP.familia(torneo()) === 'voleibol') { e.seg = 0; e.abs = p.eventos.length; }
+    if (e.tipo === 'gol' || e.tipo === 'autogol') {
+      const recibe = e.tipo === 'gol' ? T.otro(p, e.equipo) : e.equipo;
+      e.arqueroRival = T.arqueroEnCancha(p, recibe, e.abs);
+    }
+    p.eventos.push(e);
+    guardar();
+    return e;
+  }
+
+  function vistaPartido(id) {
+    const t = torneo(), p = partido(id);
+    if (!p) { nav.pila.pop(); render(); return; }
+    const titulo = V.nombreFase(p);
+    const lk = !LINK && p.estado !== 'finalizado' && linkDePartido(t, p.id);
+    if (lk) { cabecera(titulo, 'Lo registra el árbitro'); return vistaPartidoLink(t, p, lk); }
+    if (p.estado === 'pendiente') { cabecera(titulo, nombreEq(p.local) + ' vs ' + nombreEq(p.visita)); return prePartido(t, p); }
+    if (p.estado === 'finalizado') { cabecera(titulo, 'Partido terminado'); return resumenPartido(t, p); }
+    cabecera(titulo, 'En juego');
+    if (LINK || (t.monitor && t.monitor.activo)) { $sub.innerHTML = 'En juego · <span id="pubVivo"></span>'; pintarEstadoPub(); }
+    document.body.classList.add('en-partido');
+    const f = fam();
+    if (f === 'baloncesto') enVivoBasket(t, p);
+    else if (f === 'voleibol') enVivoVoley(t, p);
+    else enVivo(t, p);
+  }
+
+  function opcionesArquero(eqId, sel) {
+    const e = equipo(eqId);
+    const js = (e ? e.jugadores : []).slice().sort((a, b) => (b.arquero - a.arquero));
+    if (!sel) { const a = js.find(j => j.arquero); sel = a ? a.id : ''; }
+    return `<option value="">Sin definir</option>` + js.map(j => `<option value="${esc(j.id)}" ${j.id === sel ? 'selected' : ''}>${esc((j.numero != null ? j.numero + ' · ' : '') + j.nombre)}${j.arquero ? ' (A)' : ''}</option>`).join('');
+  }
+
+  function prePartido(t, p) {
+    const susp = T.suspendidosPara(t, p);
+    $view.innerHTML = `
+      <div class="marcador"><div class="equipos">
+        <div class="eqm">${escudo(p.local, 64)}<b>${esc(nombreEq(p.local))}</b></div>
+        <div class="goles"><i>vs</i></div>
+        <div class="eqm">${escudo(p.visita, 64)}<b>${esc(nombreEq(p.visita))}</b></div></div></div>
+      ${susp.length ? `<div class="tarjeta"><h2>Suspendidos</h2>${susp.map(s => `<div style="display:flex;gap:8px;align-items:center;padding:4px 0">${escudo(s.equipo.id, 20)}<b style="flex:1">${esc(s.jugador.nombre)}</b><span class="etq">${esc(s.motivo)}</span></div>`).join('')}<p class="nota">No deberían jugar este partido.</p></div>` : ''}
+      ${fam() !== 'goles' ? '' : `<div class="tarjeta"><h2>Arqueros que inician</h2>
+        <label class="campo">${esc(nombreEq(p.local))}<select id="aL">${opcionesArquero(p.local)}</select></label>
+        <label class="campo">${esc(nombreEq(p.visita))}<select id="aV">${opcionesArquero(p.visita)}</select></label>
+        <p class="nota">Los goles recibidos se le cargan al arquero que esté en la cancha. Si hay cambio de arquero, regístralo durante el partido.</p>
+      </div>`}
+      <button class="btn verde ancho" id="iniciar" style="min-height:56px;font-size:18px">${ICO.play.replace('<svg', '<svg style="fill:currentColor"')} Iniciar partido</button>
+      <div class="fila-btns" style="margin-top:10px"><button class="btn suave" id="rapido">Cargar solo el resultado</button>${LINK ? '' : `<button class="btn suave" id="editP">${ICO.lapiz} Editar partido</button>`}</div>
+      ${LINK ? '' : `<button class="btn suave ancho" id="linkArb" style="margin-top:10px">${ICO.pito} Link para el árbitro</button>`}
+      <p class="nota">«Cargar solo el resultado» sirve si el partido no se registró en vivo: ${fam() === 'voleibol' ? 'escribes el marcador de cada set' : 'los ' + (fam() === 'goles' ? 'goles' : 'puntos') + ' quedan sin autor'}.</p>`;
+    $('#iniciar').onclick = async () => {
+      if (fam() !== 'goles') {
+        p.estado = 'envivo'; p.inicio = Date.now();
+        p.reloj = { tiempo: 1, transcurrido: 0, corriendo: false, desde: null };
+        guardar(true); render();
+        if (fam() === 'baloncesto') toast('Toca ▶ para arrancar el reloj.');
+        return;
+      }
+      if ((!$('#aL').value || !$('#aV').value) && !(await confirmar('Falta elegir el arquero de ' + (!$('#aL').value ? nombreEq(p.local) : nombreEq(p.visita)) + '. Sin arquero, los goles recibidos no cuentan para la valla menos vencida (a menos que haya un jugador marcado con A).', 'Empezar así'))) return;
+      p.arqueros = {}; p.arqueros[p.local] = $('#aL').value || null; p.arqueros[p.visita] = $('#aV').value || null;
+      p.estado = 'envivo'; p.inicio = Date.now();
+      p.reloj = { tiempo: 1, transcurrido: 0, corriendo: false, desde: null };
+      guardar(true); render();
+      toast('Toca ▶ para arrancar el reloj.');
+    };
+    $('#rapido').onclick = () => resultadoRapido(p);
+    if ($('#editP')) $('#editP').onclick = () => hojaEditarPartido(p);
+    if ($('#linkArb')) $('#linkArb').onclick = () => hojaLinkArbitro([p.id]);
+  }
+
+  // El organizador mira un partido que está planillando el árbitro por link.
+  function vistaPartidoLink(t, p, lk) {
+    const m = mk(p);
+    const reloj = () => p.estado === 'envivo' ? `${esc(per(p.reloj.tiempo))} · ${fmt(transcurrido(p))}` : 'Aún no empieza';
+    $view.innerHTML = `
+      <div class="marcador"><div class="equipos">
+        <div class="eqm">${escudo(p.local, 60)}<b>${esc(nombreEq(p.local))}</b></div>
+        <div class="goles">${p.estado === 'pendiente' ? '<i>vs</i>' : m[p.local] + '<i>:</i>' + m[p.visita]}</div>
+        <div class="eqm">${escudo(p.visita, 60)}<b>${esc(nombreEq(p.visita))}</b></div></div>
+        <div class="reloj"><span class="per" id="lkReloj">${reloj()}</span></div></div>
+      <div class="tarjeta"><h2>${ICO.pito} Lo registra ${esc(lk.nombre || 'el árbitro')}</h2>
+        <p class="nota" style="margin:0 0 10px">Este partido se planilla desde el link del árbitro (vence ${esc(venceTxt(lk))}). Aquí lo ves casi en vivo. Si necesitas registrarlo tú, quita el link.</p>
+        <div class="fila-btns"><button class="btn naranja" id="lkShare">${ICO.compartir} Reenviar link</button><button class="btn claro" id="lkQuitar">Tomar el control</button></div></div>
+      ${p.eventos.length ? `<div class="seccion">Jugadas</div><div class="tarjeta" style="padding:4px 10px">${lineaTiempo(p, false)}</div>` : ''}`;
+    if (p.estado === 'envivo') tick = setInterval(() => { const el = $('#lkReloj'); if (el) el.textContent = reloj(); }, 1000);
+    $('#lkShare').onclick = () => compartirTexto('Link del árbitro', textoLinkArbitro(t, lk));
+    $('#lkQuitar').onclick = async () => {
+      const otros = (lk.partidos || []).length - 1;
+      if (!(await confirmar('El link del árbitro dejará de funcionar' + (otros > 0 ? ` (también para los otros ${otros} partido${otros === 1 ? '' : 's'} del link)` : '') + ' y el partido se registrará desde este celular.', 'Tomar el control', true))) return;
+      if (await quitarLink(t, lk)) { render(); toast('Ahora registras tú este partido.'); }
+    };
+  }
+
+  function resultadoRapido(p) {
+    const f = fam();
+    if (f === 'voleibol') return resultadoRapidoVoley(p);
+    const g = {}; g[p.local] = 0; g[p.visita] = 0;
+    const paso = 1;
+    const pinta = (pn) => { $('#gL', pn).value = g[p.local]; $('#gV', pn).value = g[p.visita]; };
+    const lado = (eq, idg) => `<div style="text-align:center">${escudo(eq, 44)}<div style="font-weight:700;margin:6px 0">${esc(nombreEq(eq))}</div>
+      <div style="display:flex;align-items:center;justify-content:center;gap:8px"><button class="btn suave" data-m="${eq}">−</button><input id="${idg}" class="entrada" inputmode="numeric" value="0" style="width:74px;text-align:center;font-family:var(--disp);font-size:30px;font-weight:800;padding:6px"><button class="btn suave" data-p="${eq}">+</button></div></div>`;
+    abrirHoja(`<h3>Resultado</h3><div class="dos">${lado(p.local, 'gL')}${lado(p.visita, 'gV')}</div>
+      <div class="fila-btns" style="margin-top:14px"><button class="btn claro" data-no>Cancelar</button><button class="btn verde" data-ok>Guardar resultado</button></div>`, (pn) => {
+      const leer = () => { [['gL', p.local], ['gV', p.visita]].forEach(([id, eq]) => { const v = parseInt($('#' + id, pn).value, 10); g[eq] = isNaN(v) ? 0 : Math.max(0, Math.min(f === 'baloncesto' ? 300 : 99, v)); }); };
+      $$('input', pn).forEach(i => { i.oninput = leer; });
+      $$('[data-m]', pn).forEach(b => { b.onclick = () => { leer(); g[b.dataset.m] = Math.max(0, g[b.dataset.m] - paso); pinta(pn); }; });
+      $$('[data-p]', pn).forEach(b => { b.onclick = () => { leer(); g[b.dataset.p] = g[b.dataset.p] + paso; pinta(pn); }; });
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      pn.querySelector('[data-ok]').onclick = () => {
+        leer();
+        if (g[p.local] === g[p.visita] && (f === 'baloncesto' || T.esEliminatoria(p))) { toast(f === 'baloncesto' ? 'En baloncesto no hay empates.' : 'En la fase final debe haber un ganador. Regístralo en vivo para cargar los penales.'); return; }
+        p.eventos = [];
+        const ahora = Date.now();
+        if (f === 'baloncesto') {
+          for (const eq of [p.local, p.visita]) if (g[eq]) p.eventos.push({ id: T.uid(), tipo: 'canasta', valor: g[eq], equipo: eq, jugador: null, tiempo: 1, seg: 0, abs: 0, ts: ahora, rapido: true });
+        } else {
+          for (const eq of [p.local, p.visita]) for (let i = 0; i < g[eq]; i++) p.eventos.push({ id: T.uid(), tipo: 'gol', equipo: eq, jugador: null, tiempo: 1, seg: 0, abs: 0, ts: ahora, rapido: true });
+        }
+        p.estado = 'finalizado'; p.inicio = p.inicio || ahora; p.fin = ahora;
+        cerrarHoja(); terminarPartido(p, true);
+      };
+    });
+  }
+
+  function resultadoRapidoVoley(p) {
+    const cfg = torneo().config, sp = cfg.setsParaGanar || 2, max = sp * 2 - 1;
+    const filas = Array.from({ length: max }, (_, i) => `<div class="dos" style="align-items:center;margin-bottom:6px"><label class="campo" style="margin:0">Set ${i + 1} · ${esc(nombreEq(p.local))}<input class="entrada" inputmode="numeric" data-s="${i}" data-l></label><label class="campo" style="margin:0">${esc(nombreEq(p.visita))}<input class="entrada" inputmode="numeric" data-s="${i}" data-v></label></div>`).join('');
+    abrirHoja(`<h3>Marcador por sets</h3><p class="nota" style="margin:0 0 10px">Deja vacíos los sets que no se jugaron.</p>${filas}
+      <div class="fila-btns" style="margin-top:10px"><button class="btn claro" data-no>Cancelar</button><button class="btn verde" data-ok>Guardar resultado</button></div>`, (pn) => {
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      pn.querySelector('[data-ok]').onclick = () => {
+        const sets = [];
+        for (let i = 0; i < max; i++) {
+          const l = parseInt($(`[data-s="${i}"][data-l]`, pn).value, 10), v = parseInt($(`[data-s="${i}"][data-v]`, pn).value, 10);
+          if (isNaN(l) && isNaN(v)) continue;
+          if (isNaN(l) || isNaN(v) || l === v || l < 0 || v < 0) { toast('Revisa el set ' + (i + 1) + ': cada set necesita un ganador.'); return; }
+          sets.push([l, v]);
+        }
+        const gl = sets.filter(s => s[0] > s[1]).length, gv = sets.filter(s => s[1] > s[0]).length;
+        if (Math.max(gl, gv) !== sp || Math.min(gl, gv) >= sp) { toast('El ganador debe tener ' + sp + ' sets.'); return; }
+        p.eventos = p.eventos.filter(e => e.tipo !== 'punto');
+        p.setsManual = sets;
+        p.estado = 'finalizado'; p.inicio = p.inicio || Date.now(); p.fin = Date.now();
+        cerrarHoja(); terminarPartido(p, true);
+      };
+    });
+  }
+
+  function enVivo(t, p) {
+    const cfg = t.config;
+    const m = mk(p);
+    const dur = T.duracionTiempo(cfg, p.reloj.tiempo);
+    const acabado = periodoAcabado(p);
+    const tiempoN = p.reloj.tiempo;
+    const enPenales = !!p.penales;
+    const nP = cfg.periodos || 2, nPr = cfg.periodosProrroga || 2;
+    const desc = cfg.relojDescendente !== false;
+    const textoReloj = () => desc ? fmt(dur - transcurrido(p)) : fmt(T.absoluto(cfg, p.reloj.tiempo, transcurrido(p)));
+    const conPanel = cfg.faltasSinCastigo > 0 || cfg.tmPorPeriodo > 0;
+
+    const panelFaltas = (eq) => {
+      if (!(cfg.faltasSinCastigo > 0)) {
+        const usados = T.tiemposMuertos(p, eq, tiempoN);
+        return `<div class="f"><small>Tiempos muertos</small><b style="font-family:var(--disp);font-size:20px;color:#fff">${tiempoN <= nP ? usados + ' de ' + cfg.tmPorPeriodo : '—'}</b></div>`;
+      }
+      const n = T.faltasAcumuladas(p, eq, tiempoN, cfg);
+      const lim = cfg.faltasSinCastigo;
+      const pts = Array.from({ length: lim }, (_, i) => `<i class="${i < n ? (n >= lim ? 'limite' : 'on') : ''}"></i>`).join('');
+      const usado = T.tiemposMuertos(p, eq, tiempoN) >= (cfg.tmPorPeriodo || 1);
+      const aviso = n > lim ? `<span class="dp">${n}.ª falta: tiro libre sin barrera</span>` : n === lim ? `<span class="dp aviso">La próxima: tiro libre sin barrera</span>` : '';
+      return `<div class="f"><small>Faltas acumuladas</small><div class="puntos">${pts}</div><b style="font-family:var(--disp);font-size:20px;color:#fff">${n}</b> ${aviso}
+        ${cfg.tmPorPeriodo > 0 ? `<div class="tm">${tiempoN <= nP ? (usado ? 'Tiempo muerto usado' : 'Tiempo muerto disponible') : 'Sin tiempos muertos en prórroga'}</div>` : ''}</div>`;
+    };
+
+    let controles = '';
+    const empate = m[p.local] === m[p.visita];
+    if (enPenales) {
+      const lado = (eq) => `<div style="text-align:center"><div style="font-weight:700;margin-bottom:6px">${esc(nombreEq(eq))}</div><div style="display:flex;align-items:center;justify-content:center;gap:8px"><button class="btn suave" data-pm="${eq}">−</button><b style="font-family:var(--disp);font-size:40px">${p.penales[eq]}</b><button class="btn suave" data-pp="${eq}">+</button></div></div>`;
+      controles = `<div class="tarjeta"><h2>Tiros desde el punto penal</h2><div class="dos">${lado(p.local)}${lado(p.visita)}</div>
+        <button class="btn verde ancho" id="finPen" style="margin-top:12px">Terminar partido</button></div>`;
+    } else if (acabado) {
+      let btns = '';
+      if (tiempoN < nP) btns = `<button class="btn naranja ancho" id="sigT">Iniciar ${tiempoN + 1}.º tiempo</button>`;
+      else if (tiempoN > nP && tiempoN < nP + nPr) btns = `<button class="btn naranja ancho" id="sigT">Iniciar ${tiempoN - nP + 1}.º tiempo de prórroga</button>`;
+      else if (!T.esEliminatoria(p) || !empate) btns = `<button class="btn verde ancho" id="finP">Terminar partido</button>`;
+      else if (tiempoN === nP && cfg.prorroga) btns = `<div class="fila-btns"><button class="btn naranja" id="sigT">Prórroga (${nPr} × ${cfg.minutosProrroga} min)</button><button class="btn" id="aPen">Ir a penales</button></div>`;
+      else btns = `<button class="btn naranja ancho" id="aPen">Ir a penales</button>`;
+      controles = `<div class="tarjeta"><h2>Fin del ${tiempoN <= nP ? tiempoN + '.º tiempo' : (tiempoN - nP) + '.º tiempo de prórroga'}</h2>${btns}</div>`;
+    }
+
+    const lado = (eq) => {
+      const usado = T.tiemposMuertos(p, eq, tiempoN) >= cfg.tmPorPeriodo || tiempoN > nP;
+      return `<div class="col"><div class="cab">${esc(nombreEq(eq))}</div>
+        <button class="acc gol" data-a="gol" data-eq="${eq}">${ICO.balon} GOL</button>
+        <button class="acc" data-a="falta" data-eq="${eq}">Falta</button>
+        <div class="mini-acc"><button class="acc" data-a="amarilla" data-eq="${eq}"><span class="tarj a"></span>Amar.</button><button class="acc" data-a="roja" data-eq="${eq}"><span class="tarj r"></span>Roja</button></div>
+        <div class="mini-acc">${cfg.tmPorPeriodo > 0 ? `<button class="acc" data-a="tm" data-eq="${eq}" ${usado ? 'disabled' : ''}>T. muerto</button>` : ''}<button class="acc" data-a="arq" data-eq="${eq}" ${cfg.tmPorPeriodo > 0 ? '' : 'style="grid-column:1/-1"'}>Arquero</button></div></div>`;
+    };
+
+    $view.innerHTML = `
+      <div class="marcador">
+        <div class="equipos">
+          <div class="eqm">${escudo(p.local, 54)}<b>${esc(nombreEq(p.local))}</b></div>
+          <div class="goles">${m[p.local]}<i>:</i>${m[p.visita]}</div>
+          <div class="eqm">${escudo(p.visita, 54)}<b>${esc(nombreEq(p.visita))}</b></div>
+        </div>
+        ${enPenales ? `<div class="reloj"><span class="per">PENALES ${p.penales[p.local]} - ${p.penales[p.visita]}</span></div>` : `
+        <div class="reloj">
+          <button class="ajuste" id="ajMenos">−10 s</button>
+          <div><div class="t ${p.reloj.corriendo ? '' : 'parado'}" id="rel">${textoReloj()}</div><div style="text-align:center;margin-top:4px"><span class="per">${per(tiempoN)}</span></div></div>
+          <button class="play ${p.reloj.corriendo ? 'pausa' : ''}" id="play" ${acabado ? 'disabled' : ''} aria-label="Reloj">${p.reloj.corriendo ? ICO.pausa : ICO.play}</button>
+          <button class="ajuste" id="ajMas">+10 s</button>
+        </div>`}
+        <div id="infer"></div>
+        ${conPanel ? `<div class="faltas">${panelFaltas(p.local)}${panelFaltas(p.visita)}</div>` : ''}
+      </div>
+      ${controles}
+      ${enPenales ? '' : `<div class="botonera">${lado(p.local)}${lado(p.visita)}</div>`}
+      ${[p.local, p.visita].filter(eq => !T.arqueroEnCancha(p, eq, Infinity) && !T.arqueroPorDefecto(t, eq)).map(eq => `<button class="btn rojo ancho" data-falta-arq="${esc(eq)}" style="margin-bottom:10px">Falta el arquero de ${esc(nombreEq(eq))}: toca para elegirlo</button>`).join('')}
+      <div class="seccion">Lo que ha pasado</div>
+      <div class="tarjeta" style="padding:4px 10px">${lineaTiempo(p, true)}</div>
+      ${!acabado && !enPenales ? `<button class="btn suave ancho" id="terminarT">Terminar el ${per(tiempoN)} ahora</button>` : ''}`;
+
+    // Reloj
+    const actualizar = () => {
+      const pp = partido(p.id); if (!pp || pp.estado !== 'envivo') return;
+      const d = T.duracionTiempo(cfg, pp.reloj.tiempo);
+      const s = transcurrido(pp);
+      const rel = $('#rel'); if (rel) rel.textContent = desc ? fmt(d - s) : fmt(T.absoluto(cfg, pp.reloj.tiempo, s));
+      const inf = T.inferioridades(cfg, pp, T.absoluto(cfg, pp.reloj.tiempo, s));
+      let ih = inf.map(x => `<div class="inferioridad"><span>${esc(nombreEq(x.equipo))} juega con uno menos</span><span>${fmt(x.restante)}</span></div>`).join('');
+      if (pp.tmActivo && pp.tmActivo.hasta > Date.now()) ih += `<div class="cuentatm">Tiempo muerto de ${esc(nombreEq(pp.tmActivo.equipo))}: ${Math.ceil((pp.tmActivo.hasta - Date.now()) / 1000)} s</div>`;
+      const box = $('#infer'); if (box && box.innerHTML !== ih) box.innerHTML = ih;
+      if (desc && pp.reloj.corriendo && s >= d) {
+        pausar(pp); guardar(true); vibrar(true);
+        toast('¡Fin del ' + (pp.reloj.tiempo <= nP ? pp.reloj.tiempo + '.º tiempo' : 'tiempo de prórroga') + '!');
+        render();
+      } else if (!desc && pp.reloj.corriendo && s >= d && !pp.avisoAnadido) {
+        pp.avisoAnadido = true; vibrar(true); toast('Se cumplió el tiempo reglamentario: termina el ' + per(pp.reloj.tiempo) + ' cuando el árbitro pite.');
+      }
+    };
+    actualizar();
+    tick = setInterval(actualizar, 250);
+
+    const play = $('#play');
+    if (play) play.onclick = () => {
+      if (p.reloj.corriendo) pausar(p); else { reanudar(p); if (p.tmActivo) p.tmActivo = null; }
+      guardar(); vibrar(); render();
+    };
+    const ajustar = (d) => {
+      const corr = p.reloj.corriendo;
+      pausar(p);
+      p.reloj.transcurrido = Math.max(0, desc ? Math.min(T.duracionTiempo(cfg, p.reloj.tiempo), p.reloj.transcurrido - d) : p.reloj.transcurrido - d);
+      if (corr) reanudar(p);
+      guardar(); render();
+    };
+    if ($('#ajMenos')) $('#ajMenos').onclick = () => ajustar(-10); // −10 s de reloj = 10 s más jugados
+    if ($('#ajMas')) $('#ajMas').onclick = () => ajustar(10);
+
+    if ($('#terminarT')) $('#terminarT').onclick = async () => {
+      if (await confirmar(desc ? 'El reloj llegará a 00:00 y se cerrará el ' + per(tiempoN) + '.' : 'Se cerrará el ' + per(tiempoN) + ' con el tiempo que lleva.', 'Terminar')) {
+        pausar(p); if (desc) p.reloj.transcurrido = T.duracionTiempo(cfg, p.reloj.tiempo); else p.reloj.terminado = true;
+        guardar(true); render();
+      }
+    };
+    if ($('#sigT')) $('#sigT').onclick = () => {
+      p.reloj = { tiempo: p.reloj.tiempo + 1, transcurrido: 0, corriendo: false, desde: null };
+      p.tmActivo = null; p.avisoAnadido = false; guardar(true); render(); toast('Toca ▶ para arrancar el reloj.');
+    };
+    if ($('#aPen')) $('#aPen').onclick = () => { p.penales = {}; p.penales[p.local] = 0; p.penales[p.visita] = 0; guardar(true); render(); };
+    $$('[data-pm]').forEach(b => { b.onclick = () => { p.penales[b.dataset.pm] = Math.max(0, p.penales[b.dataset.pm] - 1); guardar(); render(); }; });
+    $$('[data-pp]').forEach(b => { b.onclick = () => { p.penales[b.dataset.pp]++; guardar(); vibrar(); render(); }; });
+    if ($('#finPen')) $('#finPen').onclick = () => {
+      if (p.penales[p.local] === p.penales[p.visita]) { toast('Los penales siguen empatados.'); return; }
+      elegirMvp(p);
+    };
+    if ($('#finP')) $('#finP').onclick = () => elegirMvp(p);
+
+    $$('[data-a]').forEach(b => {
+      b.onclick = () => {
+        const eq = b.dataset.eq, a = b.dataset.a;
+        if (a === 'gol') hojaGol(p, eq);
+        else if (a === 'falta') hojaJugador(p, eq, 'Falta de ' + nombreEq(eq), true, (jid) => {
+          registrar(p, { tipo: 'falta', equipo: eq, jugador: jid });
+          const n = T.faltasAcumuladas(p, eq, p.reloj.tiempo, cfg);
+          if (cfg.faltasSinCastigo > 0) {
+          if (n > cfg.faltasSinCastigo) { vibrar(true); toast(`${n}.ª falta acumulada: tiro libre directo sin barrera para ${nombreEq(T.otro(p, eq))}.`, 5000); }
+          else if (n === cfg.faltasSinCastigo) toast(`${nombreEq(eq)} llegó a ${n} faltas: la próxima es tiro libre sin barrera.`, 4500);
+          }
+          render();
+        });
+        else if (a === 'amarilla') hojaJugador(p, eq, 'Amarilla · ' + nombreEq(eq), false, (jid) => {
+          const ya = p.eventos.some(x => x.tipo === 'amarilla' && x.jugador === jid);
+          registrar(p, { tipo: 'amarilla', equipo: eq, jugador: jid });
+          if (ya && jid) { expulsar(p, eq, jid, 'dobleamarilla'); toast('Segunda amarilla: expulsado.'); }
+          render();
+        });
+        else if (a === 'roja') hojaJugador(p, eq, 'Roja · ' + nombreEq(eq), false, (jid) => { expulsar(p, eq, jid, 'directa'); render(); });
+        else if (a === 'tm') {
+          pausar(p);
+          registrar(p, { tipo: 'tiempomuerto', equipo: eq });
+          p.tmActivo = { equipo: eq, hasta: Date.now() + 60000 };
+          guardar(); vibrar(); render();
+        } else if (a === 'arq') hojaJugador(p, eq, 'Nuevo arquero · ' + nombreEq(eq), false, (jid) => {
+          registrar(p, { tipo: 'cambioarquero', equipo: eq, jugador: jid }); render();
+        }, true);
+      };
+    });
+    $$('[data-falta-arq]').forEach(b => {
+      b.onclick = () => hojaJugador(p, b.dataset.faltaArq, 'Arquero de ' + nombreEq(b.dataset.faltaArq), false, (jid) => {
+        p.arqueros = p.arqueros || {}; p.arqueros[b.dataset.faltaArq] = jid; guardar(); render();
+      }, true);
+    });
+    enlazarLinea(p);
+  }
+
+  // ---------- Baloncesto en vivo ----------
+  function enVivoBasket(t, p) {
+    const cfg = t.config;
+    const m = mk(p);
+    const nP = cfg.periodos || 4;
+    const tiempoN = p.reloj.tiempo;
+    const enPR = tiempoN > nP;
+    const dur = T.duracionTiempo(cfg, tiempoN);
+    const sinReloj = dur <= 0;
+    const acabado = !sinReloj && periodoAcabado(p);
+    const empate = m[p.local] === m[p.visita];
+    const ptsPR = (eq) => p.eventos.filter(e => e.tipo === 'canasta' && e.equipo === eq && e.tiempo > nP).reduce((a, e) => a + (e.valor || 0), 0);
+    // 3x3: gana quien llegue al límite (tiempo regular) o quien anote primero 2 en la prórroga
+    let ganaYa = null;
+    if (cfg.limitePuntos > 0 && !enPR) ganaYa = [p.local, p.visita].find(eq => m[eq] >= cfg.limitePuntos) || null;
+    if (enPR && cfg.prorrogaPuntos > 0) ganaYa = [p.local, p.visita].find(eq => ptsPR(eq) >= cfg.prorrogaPuntos) || null;
+
+    const panel = (eq) => {
+      const n = T.faltasAcumuladas(p, eq, tiempoN, cfg);
+      const tm = T.tmBaloncesto(p, eq, tiempoN, cfg);
+      let aviso = '';
+      if (cfg.posesionFaltas > 0 && n >= cfg.posesionFaltas) aviso = '<span class="dp">2 tiros libres y posesión</span>';
+      else if (cfg.bonusFaltas > 0 && n >= cfg.bonusFaltas) aviso = '<span class="dp">En bonus: 2 tiros libres</span>';
+      else if (cfg.bonusFaltas > 0 && n === cfg.bonusFaltas - 1) aviso = '<span class="dp aviso">La próxima: tiros libres</span>';
+      return `<div class="f"><small>Faltas de equipo${nP > 1 ? ' en el cuarto' : ''}</small><b style="font-family:var(--disp);font-size:24px;color:#fff">${n}</b> ${aviso}
+        <div class="tm">Tiempos muertos: ${tm.usados} de ${tm.max}</div></div>`;
+    };
+    const lado = (eq) => {
+      const tm = T.tmBaloncesto(p, eq, tiempoN, cfg);
+      return `<div class="col"><div class="cab">${esc(nombreEq(eq))}</div>
+        <div class="mini-acc" style="grid-template-columns:repeat(${cfg.valores.length},1fr)">${cfg.valores.map(v => `<button class="acc gol" data-c="${v}" data-eq="${eq}" ${ganaYa ? 'disabled' : ''}>+${v}</button>`).join('')}</div>
+        <button class="acc" data-a="falta" data-eq="${eq}">Falta</button>
+        <button class="acc" data-a="tm" data-eq="${eq}" ${tm.usados >= tm.max ? 'disabled' : ''}>T. muerto</button></div>`;
+    };
+    let controles = '';
+    if (ganaYa) {
+      controles = `<div class="tarjeta borde-edit"><h2>¡Gana ${esc(nombreEq(ganaYa))}!</h2><p class="nota" style="margin:0 0 10px">${enPR ? 'Anotó primero ' + cfg.prorrogaPuntos + ' puntos en la prórroga.' : 'Llegó a ' + cfg.limitePuntos + ' puntos.'}</p><button class="btn verde ancho" id="finP">Terminar partido</button></div>`;
+    } else if (acabado) {
+      let btns;
+      if (tiempoN < nP) btns = `<button class="btn naranja ancho" id="sigT">Iniciar ${nP === 4 ? 'cuarto ' + (tiempoN + 1) : 'periodo ' + (tiempoN + 1)}</button>`;
+      else if (empate) btns = `<button class="btn naranja ancho" id="sigT">${cfg.minutosProrroga > 0 ? 'Jugar prórroga de ' + cfg.minutosProrroga + ' min' : 'Prórroga: gana quien anote ' + (cfg.prorrogaPuntos || 2) + ' puntos'}</button>`;
+      else btns = `<button class="btn verde ancho" id="finP">Terminar partido</button>`;
+      controles = `<div class="tarjeta"><h2>Fin ${tiempoN <= nP ? (nP === 1 ? 'del tiempo regular' : 'del ' + per(tiempoN)) : 'de la prórroga'}</h2>${empate && tiempoN >= nP ? '<p class="nota" style="margin:0 0 8px">En baloncesto no hay empates: se juega prórroga.</p>' : ''}${btns}</div>`;
+    }
+    $view.innerHTML = `
+      <div class="marcador">
+        <div class="equipos">
+          <div class="eqm">${escudo(p.local, 54)}<b>${esc(nombreEq(p.local))}</b></div>
+          <div class="goles">${m[p.local]}<i>:</i>${m[p.visita]}</div>
+          <div class="eqm">${escudo(p.visita, 54)}<b>${esc(nombreEq(p.visita))}</b></div>
+        </div>
+        ${sinReloj ? `<div class="reloj"><span class="per">PRÓRROGA · gana quien anote ${cfg.prorrogaPuntos || 2}</span></div>` : `
+        <div class="reloj">
+          <button class="ajuste" id="ajMenos">−10 s</button>
+          <div><div class="t ${p.reloj.corriendo ? '' : 'parado'}" id="rel">${fmt(dur - transcurrido(p))}</div><div style="text-align:center;margin-top:4px"><span class="per">${per(tiempoN)}</span></div></div>
+          <button class="play ${p.reloj.corriendo ? 'pausa' : ''}" id="play" ${acabado || ganaYa ? 'disabled' : ''} aria-label="Reloj">${p.reloj.corriendo ? ICO.pausa : ICO.play}</button>
+          <button class="ajuste" id="ajMas">+10 s</button>
+        </div>`}
+        <div id="infer"></div>
+        <div class="faltas">${panel(p.local)}${panel(p.visita)}</div>
+      </div>
+      ${controles}
+      <div class="botonera">${lado(p.local)}${lado(p.visita)}</div>
+      <div class="seccion">Lo que ha pasado</div>
+      <div class="tarjeta" style="padding:4px 10px">${lineaTiempo(p, true)}</div>
+      ${!acabado && !sinReloj && !ganaYa ? `<button class="btn suave ancho" id="terminarT">Terminar el ${per(tiempoN)} ahora</button>` : ''}`;
+    relojComun(t, p, sinReloj);
+    $$('[data-c]').forEach(b => {
+      b.onclick = () => {
+        const eq = b.dataset.eq, v = parseInt(b.dataset.c, 10);
+        hojaJugador(p, eq, '+' + v + ' · ' + nombreEq(eq), true, (jid) => {
+          registrar(p, { tipo: 'canasta', valor: v, equipo: eq, jugador: jid });
+          vibrar(); render();
+        });
+      };
+    });
+    $$('[data-a="falta"]').forEach(b => {
+      b.onclick = () => {
+        const eq = b.dataset.eq;
+        hojaJugador(p, eq, 'Falta · ' + nombreEq(eq), true, (jid) => {
+          registrar(p, { tipo: 'falta', equipo: eq, jugador: jid });
+          const lim = cfg.faltasPersonales || 0;
+          const nj = jid ? p.eventos.filter(e => e.tipo === 'falta' && e.jugador === jid).length : 0;
+          const ne = T.faltasAcumuladas(p, eq, p.reloj.tiempo, cfg);
+          if (lim && nj >= lim) { vibrar(true); toast(`${nombreJug(jid)} llegó a ${nj} faltas: sale del partido.`, 5000); }
+          else if (cfg.posesionFaltas > 0 && ne >= cfg.posesionFaltas) toast(`${ne}.ª falta de equipo: 2 tiros libres y posesión para ${nombreEq(T.otro(p, eq))}.`, 4500);
+          else if (cfg.bonusFaltas > 0 && ne >= cfg.bonusFaltas) toast(`${ne}.ª falta de equipo: 2 tiros libres para ${nombreEq(T.otro(p, eq))}.`, 4500);
+          render();
+        });
+      };
+    });
+    $$('[data-a="tm"]').forEach(b => {
+      b.onclick = () => {
+        const eq = b.dataset.eq;
+        pausar(p); registrar(p, { tipo: 'tiempomuerto', equipo: eq });
+        p.tmActivo = { equipo: eq, hasta: Date.now() + 60000 };
+        guardar(); vibrar(); render();
+      };
+    });
+    if ($('#sigT')) $('#sigT').onclick = () => {
+      p.reloj = { tiempo: p.reloj.tiempo + 1, transcurrido: 0, corriendo: false, desde: null };
+      p.tmActivo = null; guardar(true); render();
+      if (T.duracionTiempo(cfg, p.reloj.tiempo) > 0) toast('Toca ▶ para arrancar el reloj.');
+    };
+    if ($('#finP')) $('#finP').onclick = () => elegirMvp(p);
+    enlazarLinea(p);
+  }
+
+  // Reloj, ajustes de ±10 s, tiempo muerto y cierre de periodo (baloncesto).
+  function relojComun(t, p, sinReloj) {
+    const cfg = t.config;
+    const actualizar = () => {
+      const pp = partido(p.id); if (!pp || pp.estado !== 'envivo') return;
+      const d = T.duracionTiempo(cfg, pp.reloj.tiempo);
+      const s = transcurrido(pp);
+      const rel = $('#rel'); if (rel) rel.textContent = fmt(d - s);
+      let ih = '';
+      if (pp.tmActivo && pp.tmActivo.hasta > Date.now()) ih = `<div class="cuentatm">Tiempo muerto de ${esc(nombreEq(pp.tmActivo.equipo))}: ${Math.ceil((pp.tmActivo.hasta - Date.now()) / 1000)} s</div>`;
+      const box = $('#infer'); if (box && box.innerHTML !== ih) box.innerHTML = ih;
+      if (!sinReloj && pp.reloj.corriendo && s >= d) { pausar(pp); guardar(true); vibrar(true); toast('¡Fin del ' + per(pp.reloj.tiempo) + '!'); render(); }
+    };
+    actualizar();
+    tick = setInterval(actualizar, 250);
+    const play = $('#play');
+    if (play) play.onclick = () => {
+      if (p.reloj.corriendo) pausar(p); else { reanudar(p); p.tmActivo = null; }
+      guardar(); vibrar(); render();
+    };
+    const ajustar = (d) => {
+      const corr = p.reloj.corriendo;
+      pausar(p);
+      p.reloj.transcurrido = Math.max(0, Math.min(T.duracionTiempo(cfg, p.reloj.tiempo), p.reloj.transcurrido - d));
+      if (corr) reanudar(p);
+      guardar(); render();
+    };
+    if ($('#ajMenos')) $('#ajMenos').onclick = () => ajustar(-10);
+    if ($('#ajMas')) $('#ajMas').onclick = () => ajustar(10);
+    if ($('#terminarT')) $('#terminarT').onclick = async () => {
+      if (await confirmar('El reloj llegará a 00:00 y se cerrará el ' + per(p.reloj.tiempo) + '.', 'Terminar')) {
+        pausar(p); p.reloj.transcurrido = T.duracionTiempo(cfg, p.reloj.tiempo); guardar(true); render();
+      }
+    };
+  }
+
+  // ---------- Voleibol en vivo ----------
+  function enVivoVoley(t, p) {
+    const cfg = t.config;
+    const sets = T.setsDe(p, cfg);
+    const m = mk(p);
+    const sp = cfg.setsParaGanar || 2;
+    const terminado = m[p.local] >= sp || m[p.visita] >= sp;
+    const actual = terminado ? null : sets[sets.length - 1];
+    const nSet = terminado ? sets.length : sets.length;
+    p.reloj.tiempo = nSet;
+    const decisivo = (m[p.local] === sp - 1 && m[p.visita] === sp - 1);
+    const meta = decisivo ? cfg.puntosDecisivo : cfg.puntosSet;
+    const tmUsados = (eq) => p.eventos.filter(e => e.tipo === 'tiempomuerto' && e.equipo === eq && e.tiempo === nSet).length;
+    const lado = (eq) => `<div class="col"><div class="cab">${esc(nombreEq(eq))}</div>
+      <button class="acc gol" data-pt="${eq}" ${terminado ? 'disabled' : ''} style="min-height:84px;font-size:30px">+1</button>
+      <div class="mini-acc"><button class="acc" data-a="amarilla" data-eq="${eq}"><span class="tarj a"></span>Amar.</button><button class="acc" data-a="roja" data-eq="${eq}"><span class="tarj r"></span>Roja</button></div>
+      <button class="acc" data-a="tm" data-eq="${eq}" ${terminado || tmUsados(eq) >= cfg.tmPorSet ? 'disabled' : ''}>T. muerto (${tmUsados(eq)}/${cfg.tmPorSet})</button></div>`;
+    const anteriores = sets.filter(s => s.ganador).map((s, i) => `<span class="per" style="margin:0 3px">S${i + 1} ${s.l}-${s.v}</span>`).join('');
+    $view.innerHTML = `
+      <div class="marcador">
+        <div class="equipos">
+          <div class="eqm">${escudo(p.local, 54)}<b>${esc(nombreEq(p.local))}</b></div>
+          <div class="goles">${actual ? actual.l : m[p.local]}<i>:</i>${actual ? actual.v : m[p.visita]}</div>
+          <div class="eqm">${escudo(p.visita, 54)}<b>${esc(nombreEq(p.visita))}</b></div>
+        </div>
+        <div class="reloj"><span class="per">${terminado ? 'Partido terminado' : 'SET ' + nSet + ' · a ' + meta + (decisivo ? ' (decisivo)' : '')}</span></div>
+        <div class="reloj" style="margin-top:6px"><span class="per">Sets ${m[p.local]} - ${m[p.visita]}</span></div>
+        ${anteriores ? `<div style="text-align:center;margin-top:8px">${anteriores}</div>` : ''}
+        <div id="infer"></div>
+      </div>
+      ${terminado ? `<div class="tarjeta borde-edit"><h2>¡Gana ${esc(nombreEq(m[p.local] > m[p.visita] ? p.local : p.visita))}!</h2><button class="btn verde ancho" id="finP">Terminar partido</button></div>` : ''}
+      <div class="botonera">${lado(p.local)}${lado(p.visita)}</div>
+      <button class="btn suave ancho" id="deshacer" ${p.eventos.some(e => e.tipo === 'punto') ? '' : 'disabled'}>Deshacer el último punto</button>
+      <div class="seccion">Lo que ha pasado</div>
+      <div class="tarjeta" style="padding:4px 10px">${lineaTiempo(p, true)}</div>`;
+    const actualizar = () => {
+      const pp = partido(p.id); if (!pp || pp.estado !== 'envivo') return;
+      let ih = '';
+      if (pp.tmActivo && pp.tmActivo.hasta > Date.now()) ih = `<div class="cuentatm">Tiempo muerto de ${esc(nombreEq(pp.tmActivo.equipo))}: ${Math.ceil((pp.tmActivo.hasta - Date.now()) / 1000)} s</div>`;
+      const box = $('#infer'); if (box && box.innerHTML !== ih) box.innerHTML = ih;
+    };
+    actualizar();
+    tick = setInterval(actualizar, 500);
+    $$('[data-pt]').forEach(b => {
+      b.onclick = () => {
+        const antes = T.setsDe(p, cfg).filter(s => s.ganador).length;
+        p.eventos.push({ id: T.uid(), tipo: 'punto', equipo: b.dataset.pt, tiempo: nSet, ts: Date.now() });
+        p.tmActivo = null;
+        guardar(); vibrar();
+        const ss = T.setsDe(p, cfg).filter(s => s.ganador);
+        if (ss.length > antes) { const s = ss[ss.length - 1]; vibrar(true); toast(`Set ${ss.length} para ${nombreEq(s.ganador)}: ${s.l}-${s.v}`, 4000); }
+        render();
+      };
+    });
+    $('#deshacer').onclick = () => {
+      for (let i = p.eventos.length - 1; i >= 0; i--) if (p.eventos[i].tipo === 'punto') { p.eventos.splice(i, 1); break; }
+      guardar(); render();
+    };
+    $$('[data-a]').forEach(b => {
+      b.onclick = () => {
+        const eq = b.dataset.eq, a = b.dataset.a;
+        if (a === 'tm') { registrar(p, { tipo: 'tiempomuerto', equipo: eq, tiempo: nSet }); p.tmActivo = { equipo: eq, hasta: Date.now() + 30000 }; guardar(); render(); }
+        else hojaJugador(p, eq, (a === 'roja' ? 'Roja' : 'Amarilla') + ' · ' + nombreEq(eq), true, (jid) => { registrar(p, { tipo: a, equipo: eq, jugador: jid, tiempo: nSet }); render(); });
+      };
+    });
+    if ($('#finP')) $('#finP').onclick = () => elegirMvp(p);
+    enlazarLinea(p);
+  }
+
+  function expulsar(p, eq, jid, motivo) {
+    registrar(p, { tipo: 'roja', equipo: eq, jugador: jid, motivo: motivo });
+    vibrar(true);
+    const arq = T.arqueroEnCancha(p, eq, Infinity);
+    if (jid && arq === jid) setTimeout(() => toast('Expulsaron al arquero: registra el nuevo arquero.', 5000), 400);
+    else if (torneo().config.minutosInferioridad > 0) toast(`${nombreEq(eq)} jugará ${torneo().config.minutosInferioridad} min con uno menos (o hasta que reciba gol).`, 4500);
+  }
+
+  function gridJugadores(eq, selId, opts) {
+    const t = torneo();
+    const e = equipo(eq);
+    const s = T.suspensiones(t);
+    opts = opts || {};
+    let js = (e ? e.jugadores : []).slice();
+    if (opts.arqueros) js.sort((a, b) => b.arquero - a.arquero);
+    if (opts.excluir) js = js.filter(j => j.id !== opts.excluir);
+    const sinNom = opts.sinNombre ? `<button class="jbtn ninguno ${selId === '' ? 'on' : ''}" data-j=""><b>—</b><span>${esc(opts.sinNombre)}</span></button>` : '';
+    if (!js.length && !sinNom) return '<p class="nota">Este equipo no tiene jugadores inscritos.</p>';
+    return `<div class="jugadores-g">${sinNom}${js.map(j => {
+      const susp = s[j.id] && s[j.id].pendientes > 0;
+      return `<button class="jbtn ${selId === j.id ? 'on' : ''} ${susp ? 'susp' : ''}" data-j="${esc(j.id)}"><b>${j.numero == null ? '·' : esc(j.numero)}</b><span>${esc(j.nombre)}${j.arquero ? ' (A)' : ''}${susp ? ' · suspendido' : ''}</span></button>`;
+    }).join('')}</div>`;
+  }
+
+  // Hoja para escoger un jugador (o «sin jugador»); al tocar, guarda.
+  function hojaJugador(p, eq, titulo, permiteNinguno, alElegir, arqueros) {
+    const e = equipo(eq);
+    const sinJ = !e || !e.jugadores.length;
+    if (sinJ && !arqueros) { alElegir(null); return; }
+    abrirHoja(`<h3>${esc(titulo)}</h3>${gridJugadores(eq, null, { sinNombre: permiteNinguno || sinJ ? 'Sin identificar' : (arqueros ? null : 'Sin identificar'), arqueros: arqueros })}
+      <button class="btn claro ancho" data-no>Cancelar</button>`, (pn) => {
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      $$('[data-j]', pn).forEach(b => { b.onclick = () => { cerrarHoja(); alElegir(b.dataset.j || null); }; });
+    });
+  }
+
+  function hojaGol(p, eq) {
+    const st = { autogol: false, autor: undefined, modo: 'jugada', asis: '' };
+    const MODOS = { jugada: 'Jugada', penal: 'Penal (6 m)', doblepenal: 'Doble penal (10 m)', tirolibre: 'Tiro libre' };
+    const dibujar = (pn) => {
+      const eqAutor = st.autogol ? T.otro(p, eq) : eq;
+      pn.innerHTML = `<h3>Gol de ${esc(nombreEq(eq))}</h3>
+        <div class="chips"><button class="chip ${!st.autogol ? 'on' : ''}" data-tg="0">Gol</button><button class="chip ${st.autogol ? 'on' : ''}" data-tg="1">Autogol de ${esc(nombreEq(T.otro(p, eq)))}</button></div>
+        <div class="paso-t">${st.autogol ? '¿Quién hizo el autogol?' : '¿Quién marcó?'}</div>
+        ${gridJugadores(eqAutor, st.autor, { sinNombre: 'Sin identificar' })}
+        ${st.autogol ? '' : `<div class="paso-t">¿Cómo fue?</div><div class="chips">${Object.keys(MODOS).map(k => `<button class="chip ${st.modo === k ? 'on' : ''}" data-modo="${k}">${MODOS[k]}</button>`).join('')}</div>
+        ${st.modo === 'jugada' || st.modo === 'tirolibre' ? `<div class="paso-t">Asistencia</div><div id="gAsis">${gridJugadores(eq, st.asis, { sinNombre: 'Sin asistencia', excluir: st.autor })}</div>` : ''}`}
+        <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn verde" data-ok ${st.autor === undefined ? 'disabled' : ''}>Guardar gol</button></div>`;
+      $$('[data-tg]', pn).forEach(b => { b.onclick = () => { st.autogol = b.dataset.tg === '1'; st.autor = undefined; st.asis = ''; dibujar(pn); }; });
+      $$('[data-modo]', pn).forEach(b => { b.onclick = () => { st.modo = b.dataset.modo; dibujar(pn); }; });
+      // el primer grid es el autor; el de #gAsis la asistencia
+      const grids = $$('.jugadores-g', pn);
+      if (grids[0]) $$('[data-j]', grids[0]).forEach(b => { b.onclick = () => { st.autor = b.dataset.j; if (st.asis === st.autor) st.asis = ''; dibujar(pn); }; });
+      const ga = $('#gAsis', pn);
+      if (ga) $$('[data-j]', ga).forEach(b => { b.onclick = () => { st.asis = b.dataset.j; dibujar(pn); }; });
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      pn.querySelector('[data-ok]').onclick = () => {
+        if (st.autogol) registrar(p, { tipo: 'autogol', equipo: T.otro(p, eq), jugador: st.autor || null });
+        else registrar(p, { tipo: 'gol', equipo: eq, jugador: st.autor || null, modo: st.modo, asistencia: (st.modo === 'jugada' || st.modo === 'tirolibre') ? (st.asis || null) : null });
+        cerrarHoja(); vibrar(true);
+        const m = mk(p);
+        toast(`¡Gol! ${nombreEq(p.local)} ${m[p.local]} - ${m[p.visita]} ${nombreEq(p.visita)}`);
+        render();
+      };
+    };
+    abrirHoja('', dibujar);
+  }
+
+  function textoEv(e) { return V.textoEv(ctx(), e); }
+
+  function lineaTiempo(p, editable) { return V.lineaTiempo(ctx(), p, editable); }
+
+  function enlazarLinea(p) {
+    $$('[data-ev]').forEach(li => {
+      li.onclick = async () => {
+        const e = p.eventos.find(x => x.id === li.dataset.ev);
+        if (!e) return;
+        const tmp = document.createElement('div'); tmp.innerHTML = textoEv(e);
+        if (await confirmar(`Borrar «${tmp.textContent.trim()}» (${per(e.tiempo)} ${fmt(e.seg)}).`, 'Borrar', true)) {
+          p.eventos = p.eventos.filter(x => x.id !== e.id);
+          // si era la segunda amarilla, quitar también la roja automática
+          if (e.tipo === 'amarilla') {
+            const roja = p.eventos.find(x => x.tipo === 'roja' && x.motivo === 'dobleamarilla' && x.jugador === e.jugador);
+            if (roja) p.eventos = p.eventos.filter(x => x.id !== roja.id);
+          }
+          guardar(); render();
+        }
+      };
+    });
+  }
+
+  function elegirMvp(p) {
+    const opciones = (eq) => `<div class="paso-t">${esc(nombreEq(eq))}</div>${gridJugadores(eq, null, {})}`;
+    abrirHoja(`<h3>Jugador del partido</h3><p class="nota" style="margin:0 0 8px">Elige al mejor jugador (opcional).</p>${opciones(p.local)}${opciones(p.visita)}
+      <div class="fila-btns"><button class="btn claro" data-no>Volver</button><button class="btn" data-omit>Terminar sin elegir</button></div>`, (pn) => {
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      pn.querySelector('[data-omit]').onclick = () => { cerrarHoja(); cerrarPartido(p, null); };
+      $$('[data-j]', pn).forEach(b => { b.onclick = () => { cerrarHoja(); cerrarPartido(p, b.dataset.j || null); }; });
+    });
+  }
+
+  function cerrarPartido(p, mvp) {
+    pausar(p);
+    p.mvp = mvp; p.estado = 'finalizado'; p.fin = Date.now(); p.tmActivo = null;
+    terminarPartido(p);
+  }
+
+  function terminarPartido(p, rapido) {
+    const t = torneo();
+    const nuevos = T.avanzarFase(t);
+    guardar(true);
+    render();
+    if (nuevos.length) {
+      const f = nuevos.map(x => FASE[x.fase]).filter((v, i, a) => a.indexOf(v) === i).join(' y ');
+      setTimeout(() => toast('¡Listo! Ya están los partidos de ' + f.toLowerCase() + '.', 5000), 300);
+    } else if (T.campeon(t)) {
+      setTimeout(() => toast('🏆 ¡' + nombreEq(T.campeon(t)) + ' es el campeón!', 6000), 300);
+    } else if (T.puedeArmarFaseFinal(t)) {
+      setTimeout(() => toast('Se jugaron todos los partidos del calendario. Cuando quieras, arma las semifinales en Inicio o Partidos.', 6000), 300);
+    } else if (!rapido) toast('Partido guardado.');
+  }
+
+  function resumenPartido(t, p) {
+    const m = mk(p);
+    const st = (eq) => {
+      const ev = p.eventos.filter(e => e.equipo === eq);
+      return { f: ev.filter(e => e.tipo === 'falta').length, a: ev.filter(e => e.tipo === 'amarilla').length, r: ev.filter(e => e.tipo === 'roja').length, tm: ev.filter(e => e.tipo === 'tiempomuerto').length };
+    };
+    const a = st(p.local), b = st(p.visita);
+    const fila = (n, x, y) => `<tr><td>${x}</td><td class="izq" style="text-align:center;color:var(--tinta-2)">${n}</td><td>${y}</td></tr>`;
+    const posteriores = fasesPosteriores(t, p);
+    const f = fam();
+    let extra = '';
+    if (f === 'voleibol') extra = `<div class="reloj"><span class="per">${esc(V.detalleSets(t, p))}</span></div>`;
+    let porPeriodo = '';
+    if (f === 'baloncesto' && !p.eventos.every(e => e.rapido)) {
+      const ns = [...new Set(p.eventos.filter(e => e.tipo === 'canasta').map(e => e.tiempo))].sort((x, y) => x - y);
+      const sum = (eq, n) => p.eventos.filter(e => e.tipo === 'canasta' && e.equipo === eq && e.tiempo === n).reduce((x, e) => x + (e.valor || 0), 0);
+      porPeriodo = ns.map(n => fila(per(n), sum(p.local, n), sum(p.visita, n))).join('');
+    }
+    $view.innerHTML = `
+      <div class="marcador"><div class="equipos">
+        <div class="eqm">${escudo(p.local, 60)}<b>${esc(nombreEq(p.local))}</b></div>
+        <div class="goles">${m[p.local]}<i>:</i>${m[p.visita]}</div>
+        <div class="eqm">${escudo(p.visita, 60)}<b>${esc(nombreEq(p.visita))}</b></div></div>
+        ${p.penales ? `<div class="reloj"><span class="per">Penales ${p.penales[p.local]} - ${p.penales[p.visita]}</span></div>` : ''}
+        ${extra}
+      </div>
+      ${p.mvp ? `<div class="tarjeta" style="display:flex;gap:10px;align-items:center"><span class="etq na">Figura</span><b>${esc(nombreJug(p.mvp))}</b></div>` : ''}
+      <div class="tabla-wrap" style="margin-bottom:12px"><table class="t"><tbody>
+        ${porPeriodo}${f !== 'voleibol' ? fila('Faltas', a.f, b.f) : ''}${f !== 'baloncesto' ? fila('Amarillas', a.a, b.a) + fila('Rojas', a.r, b.r) : ''}${fila('Tiempos muertos', a.tm, b.tm)}
+      </tbody></table></div>
+      <div class="seccion">Jugadas</div><div class="tarjeta" style="padding:4px 10px">${lineaTiempo(p, false)}</div>
+      ${f !== 'goles' ? '' : `<div class="tarjeta"><h2>Arqueros del partido</h2>
+        <label class="campo">${esc(nombreEq(p.local))}<select id="raL">${opcionesArquero(p.local, (p.arqueros || {})[p.local] || '')}</select></label>
+        <label class="campo">${esc(nombreEq(p.visita))}<select id="raV">${opcionesArquero(p.visita, (p.arqueros || {})[p.visita] || '')}</select></label>
+        <p class="nota" style="margin:0">Los goles recibidos se recalculan solos para la tabla de arqueros.</p></div>`}
+      <div class="fila-btns"><button class="btn suave" id="mvpB">Cambiar figura</button><button class="btn claro" id="reabrir">Reabrir partido</button></div>
+      ${posteriores.empezados ? '<p class="nota">No se puede reabrir: la fase siguiente ya empezó.</p>' : ''}`;
+    const cambiarArq = (eq, val) => { p.arqueros = p.arqueros || {}; p.arqueros[eq] = val || null; guardar(); toast('Arquero actualizado.'); };
+    if ($('#raL')) $('#raL').onchange = (e) => cambiarArq(p.local, e.target.value);
+    if ($('#raV')) $('#raV').onchange = (e) => cambiarArq(p.visita, e.target.value);
+    $('#mvpB').onclick = () => {
+      const op = (eq) => `<div class="paso-t">${esc(nombreEq(eq))}</div>${gridJugadores(eq, p.mvp, {})}`;
+      abrirHoja(`<h3>Figura del partido</h3>${op(p.local)}${op(p.visita)}<div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn suave" data-q>Quitar figura</button></div>`, (pn) => {
+        pn.querySelector('[data-no]').onclick = cerrarHoja;
+        pn.querySelector('[data-q]').onclick = () => { p.mvp = null; guardar(); cerrarHoja(); render(); };
+        $$('[data-j]', pn).forEach(x => { x.onclick = () => { p.mvp = x.dataset.j || null; guardar(); cerrarHoja(); render(); }; });
+      });
+    };
+    const re = $('#reabrir');
+    if (posteriores.empezados || (LINK && posteriores.lista.length)) re.disabled = true;
+    re.onclick = async () => {
+      const aviso = posteriores.lista.length ? ' Se borrarán los partidos de la fase siguiente que aún no se juegan; se crearán de nuevo al terminar.' : '';
+      if (await confirmar('El partido volverá a estar en juego para corregirlo.' + aviso, 'Reabrir')) {
+        t.partidos = t.partidos.filter(x => posteriores.lista.indexOf(x) < 0);
+        if (p.fase === 'liga' && posteriores.lista.length) delete t.llave;
+        if (p.setsManual) delete p.setsManual;
+        p.estado = 'envivo'; p.fin = null;
+        if (p.eventos.every(e => e.rapido)) p.eventos = p.eventos.map(e => Object.assign(e, { rapido: false }));
+        guardar(true); render();
+      }
+    };
+  }
+
+  // Partidos de fases posteriores que dependen de este resultado.
+  function fasesPosteriores(t, p) {
+    const R = V.RANGO;
+    const lista = (p.fase === 'tercero' || p.fase === 'final') ? [] : t.partidos.filter(x => R[x.fase] > R[p.fase]);
+    return { lista: lista, empezados: lista.some(x => x.estado !== 'pendiente') };
+  }
+
+  // ---------- Tablas ----------
+  function vistaTablas() {
+    const t = torneo();
+    cabecera('Tablas', t.nombre, `<button class="icono" id="shr" aria-label="Compartir">${ICO.compartir}</button>`);
+    const subs = V.subtablas(t);
+    if (!subs[nav.subTabla]) nav.subTabla = 'posiciones';
+    const sub = nav.subTabla;
+    $view.innerHTML = `<div class="subtabs">${Object.keys(subs).map(k => `<button class="chip ${k === sub ? 'on' : ''}" data-sub="${k}">${subs[k]}</button>`).join('')}</div>` + V.tablasHTML(ctx(), sub);
+    $$('[data-sub]').forEach(b => { b.onclick = () => { nav.subTabla = b.dataset.sub; render(); }; });
+    enlazarPartidos();
+    $('#shr').onclick = () => compartirTabla(sub);
+  }
+
+  // ---------- Compartir ----------
+  async function compartirTabla(sub) {
+    const t = torneo();
+    let titulo, filas, cols, deJugadores = false;
+    const js = Object.values(T.estadisticasJugadores(t));
+    const f = fam();
+    const rank = { goleadores: ['goles', 'Goleadores', 'Goles'], asistencias: ['asistencias', 'Asistencias', 'Asist.'], anotadores: ['puntos', 'Anotadores', 'Pts'],
+      lejanos: [t.deporte === 'basket3x3' ? 'v2' : 'v3', t.deporte === 'basket3x3' ? 'Dobles' : 'Triples', 'Cant.'], figuras: ['mvp', 'Figuras', 'Veces'], faltas: ['faltas', 'Faltas', 'Faltas'] };
+    if (rank[sub]) {
+      const [k, tit, col] = rank[sub];
+      titulo = tit; cols = [col]; deJugadores = true;
+      filas = js.filter(s => s[k] > 0).sort((a, b) => b[k] - a[k]).slice(0, 12).map((s, i) => ({ pos: i + 1, eq: s.eq, nombre: nombreJug(s.id), vals: [s[k]] }));
+    } else {
+      titulo = 'Tabla de posiciones';
+      const gr = t.config.formato === 'grupos' ? T.nombresGrupos(t) : [null];
+      filas = [];
+      for (const g of gr) {
+        for (const x of T.tabla(t, g)) {
+          const nom = (g ? g + ' · ' : '') + nombreEq(x.eq);
+          if (f === 'voleibol') filas.push({ pos: x.pos, eq: x.eq, nombre: nom, vals: [x.pj, x.pg, x.sg + '-' + x.sp, x.pts] });
+          else filas.push({ pos: x.pos, eq: x.eq, nombre: nom, vals: [x.pj, (x.dg > 0 ? '+' : '') + x.dg, x.pts] });
+        }
+      }
+      cols = f === 'voleibol' ? ['PJ', 'G', 'Sets', 'Pts'] : ['PJ', f === 'baloncesto' ? 'Dif' : 'DG', 'Pts'];
+    }
+    if (!filas.length) { toast('Todavía no hay datos para compartir.'); return; }
+    const texto = `🏆 ${t.nombre} — ${titulo}\n` + filas.map(f => `${f.pos}. ${f.nombre}${deJugadores ? ' (' + nombreEq(f.eq) + ')' : ''} — ${f.vals.join(' · ')}`).join('\n') + '\n(' + cols.join(' · ') + ')';
+    try {
+      const png = await imagenTabla(t.nombre, titulo, cols, filas);
+      if (Share && FS) {
+        const nombre = 'pitazo-' + Date.now() + '.png';
+        const w = await FS.writeFile({ path: nombre, data: png.split(',')[1], directory: 'CACHE' });
+        await Share.share({ title: titulo, text: texto, files: [w.uri], dialogTitle: 'Compartir ' + titulo.toLowerCase() });
+      } else if (Share) {
+        await Share.share({ title: titulo, text: texto });
+      } else if (await compartirArchivoWeb(png, 'tabla.png', 'image/png', texto)) {
+        /* compartido */
+      } else {
+        const a = document.createElement('a'); a.href = png; a.download = 'tabla.png'; a.click();
+        try { await navigator.clipboard.writeText(texto); toast('Imagen descargada y texto copiado.'); } catch (e) { toast('Imagen descargada.'); }
+      }
+    } catch (err) {
+      if (!/cancel|abort/i.test(String(err && (err.message || err.name)))) toast('No se pudo compartir: ' + (err && err.message));
+    }
+  }
+
+  function cargarImg(src) {
+    return new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src; });
+  }
+
+  async function imagenTabla(torneoNom, titulo, cols, filas) {
+    try { await document.fonts.load('800 40px "Saira Extra Condensed"'); await document.fonts.load('400 30px "Atkinson Hyperlegible"'); } catch (e) { /* fuentes del sistema */ }
+    const W = 1080, fh = 84, top = 250;
+    const H = top + filas.length * fh + 90;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d');
+    x.fillStyle = '#efe2c8'; x.fillRect(0, 0, W, H);
+    for (let i = 0; i < W; i += 76) { x.fillStyle = 'rgba(120,84,40,.05)'; x.fillRect(i, 0, 38, H); }
+    x.fillStyle = '#123a6b'; x.fillRect(0, 0, W, 200);
+    x.fillStyle = '#e5530f'; x.fillRect(0, 200, W, 10);
+    x.fillStyle = '#fff'; x.font = '800 78px "Saira Extra Condensed", sans-serif';
+    x.fillText(titulo.toUpperCase(), 50, 110);
+    x.font = '400 34px "Atkinson Hyperlegible", sans-serif'; x.globalAlpha = .85;
+    x.fillText(torneoNom.slice(0, 48), 52, 162); x.globalAlpha = 1;
+    const colX = cols.map((_, i) => W - 70 - (cols.length - 1 - i) * 130);
+    x.font = '700 30px "Saira Extra Condensed", sans-serif'; x.fillStyle = '#5b5246'; x.textAlign = 'center';
+    cols.forEach((cname, i) => x.fillText(cname.toUpperCase(), colX[i], top - 8));
+    for (let i = 0; i < filas.length; i++) {
+      const f = filas[i], y = top + i * fh;
+      x.fillStyle = i % 2 ? 'rgba(251,246,236,.6)' : 'rgba(251,246,236,.95)'; x.fillRect(30, y + 6, W - 60, fh - 8);
+      x.textAlign = 'center'; x.fillStyle = '#123a6b'; x.font = '800 44px "Saira Extra Condensed", sans-serif';
+      x.fillText(String(f.pos), 75, y + 60);
+      const eq = equipo(f.eq);
+      let src = null;
+      if (eq && eq.escudo && eq.escudo.tipo === 'img') src = eq.escudo.src;
+      else if (eq && eq.escudo && eq.escudo.tipo === 'gen') src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(ES.svg(eq.escudo, 100));
+      if (src) { const im = await cargarImg(src); if (im) { const hh = 60, ww = eq.escudo.tipo === 'gen' ? 50 : 60; x.drawImage(im, 140 - ww / 2, y + 14, ww, hh); } }
+      x.textAlign = 'left'; x.fillStyle = '#1d1a16'; x.font = '700 36px "Atkinson Hyperlegible", sans-serif';
+      let nom = f.nombre; const maxW = colX[0] - 120 - 190;
+      while (x.measureText(nom).width > maxW && nom.length > 3) nom = nom.slice(0, -2);
+      if (nom !== f.nombre) nom = nom.trim() + '…';
+      x.fillText(nom, 190, y + 56);
+      x.textAlign = 'center';
+      f.vals.forEach((v, k) => {
+        const ult = k === f.vals.length - 1;
+        x.font = ult ? '800 50px "Saira Extra Condensed", sans-serif' : '400 34px "Atkinson Hyperlegible", sans-serif';
+        x.fillStyle = ult ? '#123a6b' : '#1d1a16';
+        x.fillText(String(v), colX[k], y + 58);
+      });
+    }
+    x.textAlign = 'right'; x.fillStyle = '#5b5246'; x.font = '400 26px "Atkinson Hyperlegible", sans-serif';
+    x.fillText('Pitazo · ' + new Date().toLocaleDateString('es-CO'), W - 40, H - 34);
+    return c.toDataURL('image/png');
+  }
+
+  // ---------- Ajustes ----------
+  function vistaAjustes() {
+    const t = torneo();
+    const c = t.config;
+    cabecera('Ajustes', t.nombre);
+    const num = (id, et, v, min, max) => `<label class="campo">${et}<input id="${id}" type="number" inputmode="numeric" min="${min}" max="${max}" value="${v}"></label>`;
+    const otros = db.torneos.filter(x => x.id !== t.id);
+    const f = fam();
+    const campos = DP.CAMPOS[f] || [];
+    const calHecho = t.partidos.length > 0 || !!t.llave;
+    $view.innerHTML = `
+      <div class="tarjeta"><h2>Torneo</h2>
+        <label class="campo">Nombre<input id="cNom" maxlength="60" value="${esc(t.nombre)}"></label>
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">${DP.icono(t.deporte, 22)}<b>${esc(DP.deporte(t.deporte).nombre)}</b></div>
+        <p class="nota" style="margin:0 0 10px">${esc(DP.deporte(t.deporte).reglas)}</p>
+        <div class="paso-t">Formato ${calHecho ? '(ya hay calendario: rehazlo en Partidos para cambiarlo)' : ''}</div>
+        <div class="chips">${[['liga', 'Todos contra todos'], ['grupos', 'Grupos + eliminación'], ['eliminacion', 'Eliminación directa']].map(([k, n]) => `<button class="chip ${c.formato === k ? 'on' : ''}" data-fmt="${k}" ${calHecho ? 'disabled' : ''}>${n}</button>`).join('')}</div>
+        ${c.formato !== 'eliminacion' ? `<label class="interruptor">Ida y vuelta<input type="checkbox" id="cIda" ${c.vueltas === 2 ? 'checked' : ''} ${calHecho ? 'disabled' : ''}></label>` : ''}
+        ${c.formato === 'liga' ? num('cCla', 'Pasan a la fase final (0 = sin fase final; 2, 4, 8 o 16)', c.clasifican, 0, 16) : ''}
+        ${c.formato === 'grupos' ? `<div class="dos">${num('cGru', 'Número de grupos', c.grupos, 2, 8)}${num('cPas', 'Pasan por grupo (1, 2 o 4)', c.pasanPorGrupo, 1, 4)}</div>` : ''}
+        <label class="interruptor">Partido por el tercer puesto<input type="checkbox" id="cTer" ${c.tercerPuesto ? 'checked' : ''}></label>
+        <div class="paso-t" style="margin-top:10px">Reglas del deporte</div>
+        ${campos.map(([k, et, mi, ma]) => num('cf_' + k, et, c[k], mi, ma)).join('')}
+        ${f === 'goles' ? `<label class="interruptor">Prórroga en la fase final (si hay empate)<input type="checkbox" id="cPro" ${c.prorroga ? 'checked' : ''}></label>
+          <label class="interruptor">Reloj en cuenta regresiva (tiempo efectivo)<input type="checkbox" id="cDesc" ${c.relojDescendente ? 'checked' : ''}></label>
+          <div class="dos">${num('cPg', 'Puntos por ganar', c.puntos.g, 1, 5)}${num('cPe', 'Puntos por empatar', c.puntos.e, 0, 3)}</div>` : ''}
+        ${f === 'baloncesto' ? `<div class="dos">${num('cPg', 'Puntos por ganar', c.puntos.g, 1, 5)}${num('cPp', 'Puntos por perder', c.puntos.p, 0, 3)}</div>` : ''}
+        ${f !== 'baloncesto' ? `<div class="dos">${num('cAma', 'Amarillas = 1 fecha (0 = no)', c.amarillasSuspension, 0, 10)}${num('cRoj', 'Fechas por roja', c.fechasRoja, 0, 5)}</div>` : ''}
+        ${DP.deporte(t.deporte).tipico ? '<p class="nota" style="color:var(--naranja)">Las duraciones de este deporte son valores típicos: ajústalas al reglamento de tu torneo.</p>' : ''}
+      </div>
+      <div class="tarjeta"><h2>Leer planillas con Gemini</h2>
+        <p class="nota" style="margin:0 0 10px">Para leer la letra de una foto se usa Gemini de Google con tu propia clave (es gratuita, con un límite de uso diario). La foto se envía a Google solo cuando tú lo pides.</p>
+        <label class="campo">Clave de API de Gemini<input id="gKey" type="password" autocomplete="off" value="${esc(db.gemini)}" placeholder="Pega aquí tu clave"></label>
+        <div class="fila-btns"><button class="btn" id="gProbar">Probar clave</button><a class="btn suave" href="https://aistudio.google.com/apikey" rel="noopener">Obtener clave</a></div>
+        <p class="nota" id="gEstado">${db.modelo ? 'Modelo: ' + esc(db.modelo) : ''}</p>
+      </div>
+      <div class="tarjeta"><h2>Monitor en vivo</h2>
+        ${t.monitor && t.monitor.activo ? `
+        <p class="nota" style="margin:0 0 8px">Cualquiera con el código ve los partidos en vivo, el calendario, las tablas y los equipos, en la página web o en la app Pitazo Monitor. Solo este celular puede cambiar los datos.</p>
+        <div class="codigo-monitor">${esc(t.monitor.codigo)}</div>
+        <p class="nota" style="text-align:center;margin:4px 0 10px;word-break:break-all">${esc(enlaceMonitor(t))}</p>
+        <div class="fila-btns"><button class="btn naranja" id="monShare">${ICO.compartir} Compartir</button><button class="btn suave" id="monYa">Publicar ahora</button></div>
+        <p class="nota" id="pubEstado"></p>
+        <button class="btn claro ancho" id="monOff" style="margin-top:8px">Dejar de publicar</button>` : `
+        <p class="nota" style="margin:0 0 10px">Publica el torneo para que jugadores, profesores y familias lo sigan desde su celular con un código: partidos jugada a jugada, calendario, tablas y equipos. Necesita internet en este celular mientras registras los partidos.</p>
+        <button class="btn naranja ancho" id="monOn">Publicar este torneo</button>`}
+      </div>
+      ${linksActivos(t).length ? `<div class="tarjeta"><h2>Links activos</h2>${linksActivos(t).map(l => `<div class="fila-link"><div style="flex:1"><b>${l.tipo === 'arbitro' ? 'Árbitro' + (l.nombre ? ': ' + esc(l.nombre) : '') : 'Inscripción: ' + esc(nombreEq(l.equipo))}</b><div class="nota" style="margin:0">${l.tipo === 'arbitro' ? (l.partidos || []).length + ' partido' + ((l.partidos || []).length === 1 ? '' : 's') + ' · ' : ''}vence ${esc(venceTxt(l))}</div></div><button class="mini" data-lks="${esc(l.token)}" aria-label="Compartir">${ICO.compartir}</button><button class="mini" data-lkq="${esc(l.token)}" aria-label="Desactivar">${ICO.borrar}</button></div>`).join('')}</div>` : ''}
+      ${avisoInstalar()}
+      <div class="tarjeta"><h2>Respaldo</h2>
+        <p class="nota" style="margin:0 0 10px">Guarda una copia del torneo (por WhatsApp, Drive o correo) para no perderlo si cambias de celular.</p>
+        <div class="fila-btns"><button class="btn" id="exp">Exportar</button><button class="btn suave" id="imp">Importar</button></div>
+      </div>
+      <div class="tarjeta"><h2>Torneos</h2>
+        ${otros.map(o => `<button class="eq-fila" data-t="${esc(o.id)}" style="margin-bottom:8px"><div class="nom"><b>${esc(o.nombre)}</b><span>${o.equipos.length} equipos</span></div>${ICO.chev}</button>`).join('')}
+        <div class="fila-btns"><button class="btn suave" id="nuevoT">${ICO.mas} Nuevo torneo</button><button class="btn rojo" id="delT">${ICO.borrar} Borrar este</button></div>
+      </div>
+      <p class="nota" style="text-align:center">Pitazo · tus datos se guardan solo en este celular.</p>`;
+
+    const entero = (id, min, max, def) => { const v = parseInt($('#' + id).value, 10); return isNaN(v) ? def : Math.max(min, Math.min(max, v)); };
+    const aplicar = () => {
+      t.nombre = $('#cNom').value.trim() || t.nombre;
+      for (const [k, , mi, ma] of campos) if ($('#cf_' + k)) c[k] = entero('cf_' + k, mi, ma, c[k]);
+      if ($('#cIda')) c.vueltas = $('#cIda').checked ? 2 : 1;
+      if ($('#cCla')) { const v = entero('cCla', 0, 16, 4); c.clasifican = v < 2 ? 0 : [2, 4, 8, 16].reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a, 2); }
+      if ($('#cGru')) c.grupos = entero('cGru', 2, 8, 2);
+      if ($('#cPas')) { const v = entero('cPas', 1, 4, 2); c.pasanPorGrupo = v === 3 ? 2 : v; }
+      if ($('#cAma')) c.amarillasSuspension = entero('cAma', 0, 10, 3);
+      if ($('#cRoj')) c.fechasRoja = entero('cRoj', 0, 5, 1);
+      if ($('#cPg')) c.puntos.g = entero('cPg', 1, 5, c.puntos.g);
+      if ($('#cPe')) c.puntos.e = entero('cPe', 0, 3, c.puntos.e);
+      if ($('#cPp')) c.puntos.p = entero('cPp', 0, 3, c.puntos.p);
+      if ($('#cPro')) c.prorroga = $('#cPro').checked;
+      if ($('#cDesc')) c.relojDescendente = $('#cDesc').checked;
+      c.tercerPuesto = $('#cTer').checked;
+      $sub.textContent = t.nombre; guardar();
+    };
+    $$('#view input:not(#gKey)').forEach(i => { i.onchange = () => { aplicar(); if (i.id === 'cCla' || i.id === 'cPas' || i.id === 'cGru') render(); }; });
+    $$('[data-fmt]').forEach(b => { b.onclick = () => { aplicar(); c.formato = b.dataset.fmt; guardar(); render(); }; });
+    $('#gKey').onchange = () => { db.gemini = $('#gKey').value.trim(); db.modelo = ''; guardar(); };
+    $('#gProbar').onclick = async () => {
+      db.gemini = $('#gKey').value.trim(); guardar();
+      const est = $('#gEstado');
+      if (!db.gemini) { est.textContent = 'Primero pega la clave.'; return; }
+      est.textContent = 'Probando…';
+      try {
+        const ms = await PL.modelosDisponibles(db.gemini);
+        db.modelo = ms[0]; guardar();
+        est.textContent = '✓ Clave válida. Se usará ' + ms[0] + '.';
+      } catch (err) { est.textContent = '✗ ' + err.message; }
+    };
+    $('#exp').onclick = exportar;
+    pintarEstadoPub();
+    if ($('#monOn')) $('#monOn').onclick = async () => { $('#monOn').disabled = true; $('#monOn').textContent = 'Publicando…'; await activarMonitor(t); };
+    if ($('#monShare')) $('#monShare').onclick = () => compartirMonitor(t);
+    if ($('#monYa')) $('#monYa').onclick = () => { $('#pubEstado').textContent = 'Enviando…'; publicarAhora(); };
+    if ($('#monOff')) $('#monOff').onclick = async () => {
+      if (!(await confirmar('El monitor dejará de mostrar este torneo y el código ' + t.monitor.codigo + ' ya no funcionará. Tus datos en este celular no se borran.', 'Dejar de publicar', true))) return;
+      try { await Nube.borrar(t.monitor.codigo, t.monitor.secreto); } catch (e) { toast('No se pudo borrar del servidor: ' + e.message); return; }
+      t.monitor = null; estadoPub.ok = null; guardar(true, true); render();
+      toast('El torneo ya no se publica.');
+    };
+    $('#imp').onclick = () => $('#respaldo').click();
+    $$('[data-lks]').forEach(b => { b.onclick = () => { const l = linksActivos(t).find(x => x.token === b.dataset.lks); if (!l) return; if (l.tipo === 'arbitro') compartirTexto('Link del árbitro', textoLinkArbitro(t, l)); else { const e = equipo(l.equipo); if (e) hojaLinkInscripcion(e); } }; });
+    $$('[data-lkq]').forEach(b => { b.onclick = async () => { const l = linksActivos(t).find(x => x.token === b.dataset.lkq); if (!l) return; if (await confirmar('El link dejará de funcionar.', 'Desactivar', true) && await quitarLink(t, l)) { render(); toast('Link desactivado.'); } }; });
+    $('#nuevoT').onclick = () => abrir({ tipo: 'nuevo' });
+    $$('[data-t]').forEach(b => { b.onclick = () => { db.actual = b.dataset.t; guardar(); ir('inicio'); }; });
+    $('#delT').onclick = async () => {
+      if (await confirmar(`Se borrará «${t.nombre}» con todos sus equipos y partidos. Haz un respaldo antes si lo quieres conservar.`, 'Borrar torneo', true)) {
+        db.torneos = db.torneos.filter(x => x.id !== t.id);
+        db.actual = db.torneos.length ? db.torneos[0].id : null;
+        guardar(true); ir('inicio');
+      }
+    };
+  }
+
+  async function exportar() {
+    const t = torneo();
+    const datos = JSON.stringify({ app: 'pitazo', version: 1, exportado: new Date().toISOString(), torneo: t });
+    const nombre = 'pitazo-' + t.nombre.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 40) + '-' + new Date().toISOString().slice(0, 10) + '.json';
+    try {
+      if (Share && FS) {
+        const w = await FS.writeFile({ path: nombre, data: datos, directory: 'CACHE', encoding: 'utf8' });
+        await Share.share({ title: 'Respaldo de ' + t.nombre, files: [w.uri], dialogTitle: 'Guardar respaldo' });
+      } else {
+        const blob = new Blob([datos], { type: 'application/json' });
+        if (!(await compartirArchivoWeb(blob, nombre, 'application/json', 'Respaldo de ' + t.nombre))) descargar(URL.createObjectURL(blob), nombre);
+      }
+    } catch (err) { if (!/cancel|abort/i.test(String(err && (err.message || err.name)))) toast('No se pudo exportar: ' + (err && err.message)); }
+  }
+
+  function validarTorneo(t) {
+    if (!t || typeof t !== 'object' || !Array.isArray(t.equipos) || !Array.isArray(t.partidos)) return false;
+    if (typeof t.nombre !== 'string') return false;
+    for (const e of t.equipos) {
+      if (!e || typeof e.id !== 'string' || typeof e.nombre !== 'string' || !Array.isArray(e.jugadores)) return false;
+      for (const j of e.jugadores) if (!j || typeof j.id !== 'string' || typeof j.nombre !== 'string') return false;
+    }
+    for (const p of t.partidos) {
+      if (!p || typeof p.id !== 'string' || !Array.isArray(p.eventos) || !p.reloj || typeof p.reloj !== 'object') return false;
+      if (V.RANGO[p.fase] === undefined) return false;
+      if (['pendiente', 'envivo', 'finalizado'].indexOf(p.estado) < 0) return false;
+    }
+    return true;
+  }
+
+  $('#respaldo').onchange = () => {
+    const f = $('#respaldo').files && $('#respaldo').files[0];
+    if (!f) return;
+    if (f.size > 25 * 1024 * 1024) { toast('El archivo es demasiado grande.'); return; }
+    const fr = new FileReader();
+    fr.onload = async () => {
+      let d;
+      try { d = JSON.parse(fr.result); } catch (e) { toast('El archivo no es un respaldo de Pitazo.'); return; }
+      const t = d && d.app === 'pitazo' ? d.torneo : null;
+      if (!validarTorneo(t)) { toast('El archivo no es un respaldo válido de Pitazo.'); return; }
+      const existe = db.torneos.find(x => x.id === t.id);
+      if (existe && !(await confirmar(`Ya tienes «${existe.nombre}». Se reemplazará por la copia del respaldo.`, 'Reemplazar', true))) return;
+      t.config = Object.assign(T.configDefecto(), t.config || {});
+      db.torneos = db.torneos.filter(x => x.id !== t.id).concat([t]);
+      db.actual = t.id; guardar(true); ir('inicio');
+      toast('Respaldo importado: ' + t.nombre);
+    };
+    fr.readAsText(f);
+    $('#respaldo').value = '';
+  };
+
+  // ---------- Arranque ----------
+  if (AppP) {
+    AppP.addListener('backButton', () => { if (!atras()) AppP.exitApp(); });
+    AppP.addListener('pause', () => { guardar(true, true); });
+    AppP.addListener('resume', () => { programarPublicacion(true); programarRecoger(500); });
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) guardar(true, true); else if (!LINK) programarRecoger(500); });
+  window.addEventListener('online', () => programarPublicacion(true));
+
+  cargar().then(() => {
+    if (!db.actual && db.torneos.length) db.actual = db.torneos[0].id;
+    // si quedó un partido en vivo, ofrecer volver a él
+    const t = torneo();
+    const vivo = t && t.partidos.find(p => p.estado === 'envivo');
+    if (LINK) { nav.pila = LINK.partidos.length === 1 ? [{ tipo: 'partido', id: LINK.partidos[0] }] : []; render(); return; }
+    if (vivo) nav.pila = [{ tipo: 'partido', id: vivo.id }];
+    render();
+    programarRecoger(1500);
+  });
+})();
