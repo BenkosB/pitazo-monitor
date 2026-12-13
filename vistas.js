@@ -73,7 +73,7 @@
     const f = fam(t);
     if (f === 'baloncesto') return { posiciones: 'Posiciones', anotadores: 'Anotadores', lejanos: t.deporte === 'basket3x3' ? 'Dobles' : 'Triples', faltas: 'Faltas', figuras: 'Figuras', equipos: 'Equipos' };
     if (f === 'voleibol') return { posiciones: 'Posiciones', disciplina: 'Disciplina', figuras: 'Figuras', equipos: 'Equipos' };
-    return { posiciones: 'Posiciones', goleadores: 'Goleadores', asistencias: 'Asistencias', arqueros: 'Arqueros', disciplina: 'Disciplina', figuras: 'Figuras', equipos: 'Equipos' };
+    return { posiciones: 'Posiciones', goleadores: 'Goleadores', asistencias: 'Asistencias', arqueros: 'Valla menos vencida', disciplina: 'Juego limpio', figuras: 'Figuras', equipos: 'Equipos' };
   }
 
   function forma(f) { return `<div class="forma">${f.forma.map(x => `<i class="${x === 'G' ? 'G' : x === 'E' ? 'E' : 'P'}"></i>`).join('')}</div>`; }
@@ -100,9 +100,9 @@
 
   function notaPuntos(t) {
     const f = fam(t), p = t.config.puntos;
-    if (f === 'voleibol') return `Orden: partidos ganados, puntos (ganar sin llegar al set decisivo ${p.g}; en el decisivo ${p.g5 != null ? p.g5 : 2} al ganador y ${p.p5 != null ? p.p5 : 1} al perdedor), relación de sets y relación de puntos.`;
-    if (f === 'baloncesto') return `Puntos: ${p.g} por ganar y ${p.p} por perder. Desempate: resultado entre ellos, diferencia y puntos a favor.`;
-    return `Puntos: ganar ${p.g}, empatar ${p.e}. Desempate: diferencia de gol, goles a favor, resultado entre ellos y juego limpio (amarilla 1, roja 3).`;
+    if (f === 'voleibol') return `Orden: partidos ganados, puntos (ganar sin llegar al set decisivo ${p.g}; en el decisivo ${p.g5 != null ? p.g5 : 2} al ganador y ${p.p5 != null ? p.p5 : 1} al perdedor), relación de sets, relación de puntos y juego limpio.`;
+    if (f === 'baloncesto') return `Puntos: ${p.g} por ganar y ${p.p} por perder. Desempate: resultado entre ellos, diferencia, puntos a favor y juego limpio (menos tarjetas y menos faltas).`;
+    return `Puntos: ganar ${p.g}, empatar ${p.e}. Desempate: diferencia de gol, goles a favor, resultado entre ellos y juego limpio: menos tarjetas (amarilla 1, roja 3) y, si siguen iguales, menos faltas acumuladas.`;
   }
 
   function posicionesHTML(ctx) {
@@ -167,11 +167,23 @@
     }
     if (sub === 'asistencias') return ranking(ctx, js.filter(s => s.asistencias > 0).sort((a, b) => b.asistencias - a.asistencias), 'asistencias', [['Asist.', s => s.asistencias, 'pts'], ['Goles', s => s.goles]]);
     if (sub === 'arqueros') {
-      const l = js.filter(s => s.pjArquero > 0).map(s => Object.assign({ prom: s.recibidos / s.pjArquero }, s)).sort((a, b) => a.recibidos - b.recibidos || b.pjArquero - a.pjArquero || b.invictas - a.invictas);
-      let h = ranking(ctx, l, 'recibidos', [['PJ', s => s.pjArquero], ['GC', s => s.recibidos, 'pts'], ['Prom.', s => s.prom.toFixed(1)], ['Invicto', s => s.invictas]]);
-      h += '<p class="nota">Valla menos vencida: primero el arquero al que menos goles le han hecho (GC). Si un partido no tiene arquero elegido, se usa el jugador marcado con A en la plantilla.</p>';
-      const sinArq = t.equipos.filter(e => !T.arqueroPorDefecto(t, e.id));
-      if (sinArq.length) h += `<p class="nota" style="color:var(--rojo)">Sin arquero marcado (A) en la plantilla: ${sinArq.map(e => esc(e.nombre)).join(', ')}.</p>`;
+      // Los goles en contra son del equipo: cualquier jugador puede atajar.
+      const se = T.estadisticasEquipos(t);
+      const l = t.equipos.map(e => se[e.id]).filter(s => s && s.pj > 0)
+        .sort((a, b) => (a.gc / a.pj) - (b.gc / b.pj) || a.gc - b.gc || b.invicto - a.invicto || b.pj - a.pj);
+      let h = '';
+      if (!l.length) h = '<div class="vacio-msg">Todavía no hay partidos terminados.</div>';
+      else {
+        let pos = 0, prev = null;
+        h = `<div class="tabla-wrap"><table class="t"><thead><tr><th>#</th><th class="izq">Equipo</th><th>PJ</th><th>GC</th><th>Prom.</th><th>Invicto</th></tr></thead><tbody>` +
+          l.map((s, i) => { const k = (s.gc / s.pj).toFixed(3); if (k !== prev) { pos = i + 1; prev = k; } return `<tr><td class="pos">${pos}</td><td class="izq"><div class="eqc">${ctx.escudo(s.eq, 20)}<span>${esc(ctx.nombreEq(s.eq))}</span></div></td><td>${s.pj}</td><td class="pts">${s.gc}</td><td>${(s.gc / s.pj).toFixed(2)}</td><td>${s.invicto}</td></tr>`; }).join('') + '</tbody></table></div>';
+        h += '<p class="nota">Valla menos vencida por equipo: cuenta todos los goles recibidos, sin importar quién estuvo en el arco. Orden: menos goles por partido, menos goles en total y más partidos invictos.</p>';
+      }
+      const arq = js.filter(s => s.pjArquero > 0).map(s => Object.assign({ prom: s.recibidos / s.pjArquero }, s)).sort((a, b) => a.prom - b.prom || b.pjArquero - a.pjArquero);
+      if (arq.length) {
+        h += '<div class="seccion">Arqueros registrados</div>' + ranking(ctx, arq, 'prom', [['PJ', s => s.pjArquero], ['GC', s => s.recibidos, 'pts'], ['Prom.', s => s.prom.toFixed(1)], ['Invicto', s => s.invictas]]);
+        h += '<p class="nota">Solo para los partidos en que se eligió quién atajaba. Es informativo: la valla menos vencida es la del equipo.</p>';
+      }
       return h;
     }
     if (sub === 'anotadores') {
@@ -196,8 +208,10 @@
       if (f === 'goles') cols.push(['Faltas', s => s.faltas]);
       if (conSusp) cols.push(['', s => susp[s.id] && susp[s.id].pendientes > 0 ? '<span class="etq">Suspendido</span>' : (susp[s.id] && susp[s.id].amarillasAcum && t.config.amarillasSuspension ? `${susp[s.id].amarillasAcum}/${t.config.amarillasSuspension}` : '')]);
       let h = ranking(ctx, l, 'fpj', cols);
-      const tb = T.tabla(t).slice().sort((a, b) => a.fp - b.fp);
-      h += `<div class="seccion">Juego limpio por equipo</div><div class="tabla-wrap"><table class="t"><tbody>${tb.map(x => `<tr><td class="izq"><div class="eqc">${ctx.escudo(x.eq, 20)}<span>${esc(ctx.nombreEq(x.eq))}</span></div></td><td class="pts">${x.fp}</td></tr>`).join('')}</tbody></table></div>`;
+      const tb = T.tabla(t).slice().sort((a, b) => a.fp - b.fp || a.fa - b.fa);
+      h = `<div class="seccion">Juego limpio por equipo</div><div class="tabla-wrap"><table class="t"><thead><tr><th>#</th><th class="izq">Equipo</th><th><span class="tarj a"></span></th><th><span class="tarj r"></span></th><th>Faltas</th><th>Pts</th></tr></thead><tbody>${tb.map((x, i) => `<tr><td class="pos">${i + 1}</td><td class="izq"><div class="eqc">${ctx.escudo(x.eq, 20)}<span>${esc(ctx.nombreEq(x.eq))}</span></div></td><td>${x.am}</td><td>${x.ro}</td><td>${x.fa}</td><td class="pts">${x.fp}</td></tr>`).join('')}</tbody></table></div>
+        <p class="nota">Pts de juego limpio: amarilla 1, roja 3 (menos es mejor). Con igualdad, gana el que tenga menos faltas acumuladas. Es el último criterio de desempate de la tabla.</p>
+        <div class="seccion">Jugadores</div>` + h;
       if (conSusp) h += `<p class="nota">Suspensión: roja = ${t.config.fechasRoja} fecha; cada ${t.config.amarillasSuspension} amarillas = 1 fecha.</p>`;
       return h;
     }

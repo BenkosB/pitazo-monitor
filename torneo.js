@@ -217,20 +217,22 @@
     return t.partidos.filter(p => p.fase === 'liga' && (!grupo || p.grupo === grupo));
   }
 
-  function puntosJuegoLimpio(eq, partidos) {
-    let fp = 0;
+  // Juego limpio de un equipo: puntos por tarjetas (amarilla 1, roja 3) y faltas acumuladas.
+  function juegoLimpio(eq, partidos) {
+    let fp = 0, fa = 0, am = 0, ro = 0;
     for (const p of partidos) {
       for (const e of p.eventos) {
         if (e.equipo !== eq) continue;
-        if (e.tipo === 'amarilla') fp += 1;
-        else if (e.tipo === 'roja') fp += 3;
+        if (e.tipo === 'amarilla') { fp += 1; am++; }
+        else if (e.tipo === 'roja') { fp += 3; ro++; }
+        else if (e.tipo === 'falta') fa++;
       }
     }
-    return fp;
+    return { fp, fa, am, ro };
   }
 
   function filaVacia(eq) {
-    return { eq: eq, pj: 0, pg: 0, pe: 0, pp: 0, gf: 0, gc: 0, dg: 0, pts: 0, fp: 0, sg: 0, sp: 0, forma: [] };
+    return { eq: eq, pj: 0, pg: 0, pe: 0, pp: 0, gf: 0, gc: 0, dg: 0, pts: 0, fp: 0, fa: 0, am: 0, ro: 0, sg: 0, sp: 0, forma: [] };
   }
 
   function sumar(t, filas, p) {
@@ -261,8 +263,9 @@
 
   // Tabla de posiciones (de todo el torneo o de un grupo).
   // Goles: puntos, diferencia, goles a favor, resultado entre ellos, juego limpio.
-  // Baloncesto: puntos, resultado entre ellos, diferencia, puntos a favor.
-  // Voleibol: partidos ganados, puntos, relación de sets, relación de puntos, resultado entre ellos.
+  // Baloncesto: puntos, resultado entre ellos, diferencia, puntos a favor, juego limpio.
+  // Voleibol: partidos ganados, puntos, relación de sets, relación de puntos, resultado entre ellos, juego limpio.
+  // Juego limpio: menos puntos por tarjetas (amarilla 1, roja 3) y, si siguen iguales, menos faltas acumuladas.
   function tabla(t, grupo) {
     const fam = D.familia(t);
     const filas = {};
@@ -271,7 +274,7 @@
     for (const p of jugados) sumar(t, filas, p);
     for (const id in filas) {
       filas[id].dg = filas[id].gf - filas[id].gc;
-      filas[id].fp = puntosJuegoLimpio(id, jugados);
+      Object.assign(filas[id], juegoLimpio(id, jugados));
       filas[id].forma = filas[id].forma.slice(-5);
     }
     const nombre = {};
@@ -298,7 +301,7 @@
         grupoE.sort((x, y) =>
           (mini[y.eq].pts - mini[x.eq].pts) || (mini[y.eq].dg - mini[x.eq].dg) ||
           (fam === 'baloncesto' ? ((y.dg - x.dg) || (y.gf - x.gf)) : 0) ||
-          (x.fp - y.fp) || nombre[x.eq].localeCompare(nombre[y.eq], 'es'));
+          (x.fp - y.fp) || (x.fa - y.fa) || nombre[x.eq].localeCompare(nombre[y.eq], 'es'));
       }
       salida.push.apply(salida, grupoE);
       i = j;

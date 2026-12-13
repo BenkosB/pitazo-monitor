@@ -657,16 +657,6 @@
     try { if (Despierto) (enVivo ? Despierto.keepAwake() : Despierto.allowSleep()).catch(() => {}); else pantallaEncendida(enVivo); } catch (e) { /* opcional */ }
   }
 
-  // En iPhone abierto desde Safari: explicar cómo instalarla (los datos de Safari y de la app instalada son distintos).
-  function avisoInstalar() {
-    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    const instalada = navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
-    if (nativo || LINK || !ios || instalada) return '';
-    return `<div class="tarjeta borde-edit"><h2>Instala Pitazo en el iPhone</h2>
-      <ol class="pasos"><li>Toca el botón <b>Compartir</b> de Safari (el cuadrado con la flecha hacia arriba).</li><li>Elige <b>Agregar a pantalla de inicio</b> y toca <b>Agregar</b>.</li><li>Abre Pitazo desde su ícono y crea ahí tus torneos.</li></ol>
-      <p class="nota" style="margin:6px 0 0">Lo que hagas aquí en Safari no pasa a la app instalada. Si ya tienes un torneo, expórtalo en Ajustes › Respaldo e impórtalo en la app.</p></div>`;
-  }
-
   let bloqueo = null, quiereDespierto = false;
   function pantallaEncendida(si) {
     quiereDespierto = si;
@@ -682,7 +672,7 @@
     let dep = 'futbol11', formato = 'liga';
     const grupos = [['Fútbol', ['futbol11', 'futbol8', 'futbol7', 'futbol6', 'futbol5']], ['Bajo techo', ['futsal', 'microfutbol']], ['Otros', ['baloncesto', 'basket3x3', 'voleibol']]];
     const FMT = { liga: ['Todos contra todos', 'Liga y, si quieres, fase final con los mejores'], grupos: ['Grupos + eliminación', 'Grupos y luego cuartos, semis y final'], eliminacion: ['Eliminación directa', 'Llaves desde la primera ronda'] };
-    $view.innerHTML = avisoInstalar() + `
+    $view.innerHTML = `
       <div class="portada"><h2>${otro ? 'Otro torneo' : 'Bienvenido a Pitazo'}</h2>
       <p>Organiza torneos de fútbol, fútbol sala, microfútbol, baloncesto y voleibol: equipos y escudos, partidos en vivo, tablas, estadísticas y fase final.</p></div>
       <div class="tarjeta"><h2>Crear torneo</h2>
@@ -1128,7 +1118,7 @@
         </div>
         <div id="listaJug">${e.jugadores.map(filaJugador).join('')}</div>
         <div class="jug" style="border:0"><input class="num" id="nNum" inputmode="numeric" maxlength="3" placeholder="#"><input id="nNom" maxlength="60" placeholder="Nombre del jugador" enterkeyhint="done"><button class="mini arq" id="nArq" title="Arquero">A</button><button class="mini" id="nAdd" aria-label="Agregar">${ICO.mas}</button></div>
-        <p class="nota">${fam() === 'goles' ? 'Toca <b>A</b> para marcar a los arqueros. ' : ''}Este torneo admite hasta ${max} jugadores por equipo (puedes cambiarlo en Ajustes).</p>
+        <p class="nota">${fam() === 'goles' ? 'Toca <b>A</b> si quieres marcar arqueros (es opcional: cualquiera puede atajar). ' : ''}Este torneo admite hasta ${max} jugadores por equipo (puedes cambiarlo en Ajustes).</p>
       </div>
       <button class="btn rojo ancho" id="delEq" style="margin-top:6px">${ICO.borrar} Eliminar equipo</button>`;
 
@@ -1547,10 +1537,10 @@
         <div class="goles"><i>vs</i></div>
         <div class="eqm">${escudo(p.visita, 64)}<b>${esc(nombreEq(p.visita))}</b></div></div></div>
       ${susp.length ? `<div class="tarjeta"><h2>Suspendidos</h2>${susp.map(s => `<div style="display:flex;gap:8px;align-items:center;padding:4px 0">${escudo(s.equipo.id, 20)}<b style="flex:1">${esc(s.jugador.nombre)}</b><span class="etq">${esc(s.motivo)}</span></div>`).join('')}<p class="nota">No deberían jugar este partido.</p></div>` : ''}
-      ${fam() !== 'goles' ? '' : `<div class="tarjeta"><h2>Arqueros que inician</h2>
+      ${fam() !== 'goles' ? '' : `<div class="tarjeta"><h2>¿Quién ataja? <small style="font-weight:400;font-size:14px">(opcional)</small></h2>
         <label class="campo">${esc(nombreEq(p.local))}<select id="aL">${opcionesArquero(p.local)}</select></label>
         <label class="campo">${esc(nombreEq(p.visita))}<select id="aV">${opcionesArquero(p.visita)}</select></label>
-        <p class="nota">Los goles recibidos se le cargan al arquero que esté en la cancha. Si hay cambio de arquero, regístralo durante el partido.</p>
+        <p class="nota">Cualquier jugador puede atajar. Los goles en contra siempre cuentan para el equipo (valla menos vencida por equipo); elegir quién ataja solo sirve para la estadística personal.</p>
       </div>`}
       <button class="btn verde ancho" id="iniciar" style="min-height:56px;font-size:18px">${ICO.play.replace('<svg', '<svg style="fill:currentColor"')} Iniciar partido</button>
       <div class="fila-btns" style="margin-top:10px"><button class="btn suave" id="rapido">Cargar solo el resultado</button>${LINK ? '' : `<button class="btn suave" id="editP">${ICO.lapiz} Editar partido</button>`}</div>
@@ -1564,7 +1554,6 @@
         if (fam() === 'baloncesto') toast('Toca ▶ para arrancar el reloj.');
         return;
       }
-      if ((!$('#aL').value || !$('#aV').value) && !(await confirmar('Falta elegir el arquero de ' + (!$('#aL').value ? nombreEq(p.local) : nombreEq(p.visita)) + '. Sin arquero, los goles recibidos no cuentan para la valla menos vencida (a menos que haya un jugador marcado con A).', 'Empezar así'))) return;
       p.arqueros = {}; p.arqueros[p.local] = $('#aL').value || null; p.arqueros[p.visita] = $('#aV').value || null;
       p.estado = 'envivo'; p.inicio = Date.now();
       p.reloj = { tiempo: 1, transcurrido: 0, corriendo: false, desde: null };
@@ -2191,7 +2180,7 @@
       ${f !== 'goles' ? '' : `<div class="tarjeta"><h2>Arqueros del partido</h2>
         <label class="campo">${esc(nombreEq(p.local))}<select id="raL">${opcionesArquero(p.local, (p.arqueros || {})[p.local] || '')}</select></label>
         <label class="campo">${esc(nombreEq(p.visita))}<select id="raV">${opcionesArquero(p.visita, (p.arqueros || {})[p.visita] || '')}</select></label>
-        <p class="nota" style="margin:0">Los goles recibidos se recalculan solos para la tabla de arqueros.</p></div>`}
+        <p class="nota" style="margin:0">Opcional: es solo para la estadística personal; la valla menos vencida cuenta los goles del equipo.</p></div>`}
       <div class="fila-btns"><button class="btn suave" id="mvpB">Cambiar figura</button><button class="btn claro" id="reabrir">Reabrir partido</button></div>
       ${posteriores.empezados ? '<p class="nota">No se puede reabrir: la fase siguiente ya empezó.</p>' : ''}`;
     const cambiarArq = (eq, val) => { p.arqueros = p.arqueros || {}; p.arqueros[eq] = val || null; guardar(); toast('Arquero actualizado.'); };
@@ -2252,6 +2241,15 @@
       const [k, tit, col] = rank[sub];
       titulo = tit; cols = [col]; deJugadores = true;
       filas = js.filter(s => s[k] > 0).sort((a, b) => b[k] - a[k]).slice(0, 12).map((s, i) => ({ pos: i + 1, eq: s.eq, nombre: nombreJug(s.id), vals: [s[k]] }));
+    } else if (sub === 'arqueros') {
+      titulo = 'Valla menos vencida'; cols = ['PJ', 'GC', 'Prom.'];
+      const se = T.estadisticasEquipos(t);
+      filas = t.equipos.map(e => se[e.id]).filter(x => x && x.pj > 0).sort((a, b) => (a.gc / a.pj) - (b.gc / b.pj) || a.gc - b.gc || b.invicto - a.invicto)
+        .map((x, i) => ({ pos: i + 1, eq: x.eq, nombre: nombreEq(x.eq), vals: [x.pj, x.gc, (x.gc / x.pj).toFixed(2)] }));
+    } else if (sub === 'disciplina') {
+      titulo = 'Juego limpio'; cols = ['Tarj.', 'Faltas', 'Pts'];
+      filas = T.tabla(t).slice().sort((a, b) => a.fp - b.fp || a.fa - b.fa)
+        .map((x, i) => ({ pos: i + 1, eq: x.eq, nombre: nombreEq(x.eq), vals: [x.am + x.ro, x.fa, x.fp] }));
     } else {
       titulo = 'Tabla de posiciones';
       const gr = t.config.formato === 'grupos' ? T.nombresGrupos(t) : [null];
@@ -2296,28 +2294,30 @@
     const H = top + filas.length * fh + 90;
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const x = c.getContext('2d');
-    x.fillStyle = '#efe2c8'; x.fillRect(0, 0, W, H);
-    for (let i = 0; i < W; i += 76) { x.fillStyle = 'rgba(120,84,40,.05)'; x.fillRect(i, 0, 38, H); }
-    x.fillStyle = '#123a6b'; x.fillRect(0, 0, W, 200);
-    x.fillStyle = '#e5530f'; x.fillRect(0, 200, W, 10);
+    x.fillStyle = '#07090e'; x.fillRect(0, 0, W, H);
+    const brillo = x.createRadialGradient(W, 0, 0, W, 0, W * 0.9); brillo.addColorStop(0, 'rgba(255,90,31,.28)'); brillo.addColorStop(1, 'rgba(255,90,31,0)');
+    x.fillStyle = brillo; x.fillRect(0, 0, W, H);
+    x.fillStyle = 'rgba(16,21,31,.9)'; x.fillRect(0, 0, W, 200);
+    const linea = x.createLinearGradient(0, 0, W, 0); linea.addColorStop(0, '#ff5a1f'); linea.addColorStop(0.5, '#ffc53d'); linea.addColorStop(1, 'rgba(255,197,61,0)');
+    x.fillStyle = linea; x.fillRect(0, 200, W, 6);
     x.fillStyle = '#fff'; x.font = '800 78px "Saira Extra Condensed", sans-serif';
     x.fillText(titulo.toUpperCase(), 50, 110);
-    x.font = '400 34px "Atkinson Hyperlegible", sans-serif'; x.globalAlpha = .85;
-    x.fillText(torneoNom.slice(0, 48), 52, 162); x.globalAlpha = 1;
+    x.font = '400 34px "Atkinson Hyperlegible", sans-serif'; x.fillStyle = '#94a2b8';
+    x.fillText(torneoNom.slice(0, 48), 52, 162);
     const colX = cols.map((_, i) => W - 70 - (cols.length - 1 - i) * 130);
-    x.font = '700 30px "Saira Extra Condensed", sans-serif'; x.fillStyle = '#5b5246'; x.textAlign = 'center';
+    x.font = '700 30px "Saira Extra Condensed", sans-serif'; x.fillStyle = '#94a2b8'; x.textAlign = 'center';
     cols.forEach((cname, i) => x.fillText(cname.toUpperCase(), colX[i], top - 8));
     for (let i = 0; i < filas.length; i++) {
       const f = filas[i], y = top + i * fh;
-      x.fillStyle = i % 2 ? 'rgba(251,246,236,.6)' : 'rgba(251,246,236,.95)'; x.fillRect(30, y + 6, W - 60, fh - 8);
-      x.textAlign = 'center'; x.fillStyle = '#123a6b'; x.font = '800 44px "Saira Extra Condensed", sans-serif';
+      x.fillStyle = i % 2 ? '#10151f' : '#161d2a'; x.fillRect(30, y + 6, W - 60, fh - 8);
+      x.textAlign = 'center'; x.fillStyle = i < 3 ? '#ffc53d' : '#94a2b8'; x.font = '800 44px "Saira Extra Condensed", sans-serif';
       x.fillText(String(f.pos), 75, y + 60);
       const eq = equipo(f.eq);
       let src = null;
       if (eq && eq.escudo && eq.escudo.tipo === 'img') src = eq.escudo.src;
       else if (eq && eq.escudo && eq.escudo.tipo === 'gen') src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(ES.svg(eq.escudo, 100));
       if (src) { const im = await cargarImg(src); if (im) { const hh = 60, ww = eq.escudo.tipo === 'gen' ? 50 : 60; x.drawImage(im, 140 - ww / 2, y + 14, ww, hh); } }
-      x.textAlign = 'left'; x.fillStyle = '#1d1a16'; x.font = '700 36px "Atkinson Hyperlegible", sans-serif';
+      x.textAlign = 'left'; x.fillStyle = '#eef2f8'; x.font = '700 36px "Atkinson Hyperlegible", sans-serif';
       let nom = f.nombre; const maxW = colX[0] - 120 - 190;
       while (x.measureText(nom).width > maxW && nom.length > 3) nom = nom.slice(0, -2);
       if (nom !== f.nombre) nom = nom.trim() + '…';
@@ -2326,11 +2326,11 @@
       f.vals.forEach((v, k) => {
         const ult = k === f.vals.length - 1;
         x.font = ult ? '800 50px "Saira Extra Condensed", sans-serif' : '400 34px "Atkinson Hyperlegible", sans-serif';
-        x.fillStyle = ult ? '#123a6b' : '#1d1a16';
+        x.fillStyle = ult ? '#ffffff' : '#c3cddc';
         x.fillText(String(v), colX[k], y + 58);
       });
     }
-    x.textAlign = 'right'; x.fillStyle = '#5b5246'; x.font = '400 26px "Atkinson Hyperlegible", sans-serif';
+    x.textAlign = 'right'; x.fillStyle = '#94a2b8'; x.font = '400 26px "Atkinson Hyperlegible", sans-serif';
     x.fillText('Pitazo · ' + new Date().toLocaleDateString('es-CO'), W - 40, H - 34);
     return c.toDataURL('image/png');
   }
@@ -2383,7 +2383,6 @@
         <button class="btn naranja ancho" id="monOn">Publicar este torneo</button>`}
       </div>
       ${linksActivos(t).length ? `<div class="tarjeta"><h2>Links activos</h2>${linksActivos(t).map(l => `<div class="fila-link"><div style="flex:1"><b>${l.tipo === 'arbitro' ? 'Árbitro' + (l.nombre ? ': ' + esc(l.nombre) : '') : 'Inscripción: ' + esc(nombreEq(l.equipo))}</b><div class="nota" style="margin:0">${l.tipo === 'arbitro' ? (l.partidos || []).length + ' partido' + ((l.partidos || []).length === 1 ? '' : 's') + ' · ' : ''}vence ${esc(venceTxt(l))}</div></div><button class="mini" data-lks="${esc(l.token)}" aria-label="Compartir">${ICO.compartir}</button><button class="mini" data-lkq="${esc(l.token)}" aria-label="Desactivar">${ICO.borrar}</button></div>`).join('')}</div>` : ''}
-      ${avisoInstalar()}
       <div class="tarjeta"><h2>Respaldo</h2>
         <p class="nota" style="margin:0 0 10px">Guarda una copia del torneo (por WhatsApp, Drive o correo) para no perderlo si cambias de celular.</p>
         <div class="fila-btns"><button class="btn" id="exp">Exportar</button><button class="btn suave" id="imp">Importar</button></div>
