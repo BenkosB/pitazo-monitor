@@ -89,6 +89,7 @@
     }
     for (const t of db.torneos) { T.normalizar(t); if (T.limpiarFaseFinal(t)) faseLimpiada = true; }
     if (!db.dispositivo) db.dispositivo = T.uid();
+    if (db.perfil && db.perfil.id && Nube) Nube.fijarOrg(db.perfil.registrado ? db.perfil.id : null);
   }
 
   let faseLimpiada = false;
@@ -120,6 +121,7 @@
 
   // ---------- Monitor en vivo (publicación en el servidor) ----------
   const MONITOR_URL = 'https://benkosb.github.io/pitazo-monitor/';
+  const VERSION = '2.5.0';
   const Nube = window.Nube;
   let tPub = null, pubEnCurso = false, pubPendiente = false;
   const estadoPub = { ok: null, txt: '', hora: 0 };
@@ -404,7 +406,7 @@
     clearTimeout(tSinc);
     const t = torneo();
     if (LINK || !t || !t.monitor || !t.monitor.activo || !Nube) return;
-    tSinc = setTimeout(sincronizar, ms != null ? ms : (t.monitor.admin || t.monitor.claveAdmin ? 5000 : 20000));
+    tSinc = setTimeout(sincronizar, ms != null ? ms : (t.monitor.admin || hayOtrosAdmins(t) ? 5000 : 20000));
   }
   async function sincronizar() {
     const t = torneo();
@@ -430,7 +432,7 @@
   // Abrir un torneo con el código de administrador (desde otro celular o desde internet).
   function hojaAbrirAdmin(codigoInicial) {
     abrirHoja(`<h3>Abrir como administrador</h3>
-      <p class="nota" style="margin:0 0 10px">Pide al organizador el <b>código del torneo</b> y el <b>código de administrador</b> (en su app: Ajustes › Administrar desde otro dispositivo). Verás y podrás editar exactamente el mismo torneo; los cambios se sincronizan solos.</p>
+      <p class="nota" style="margin:0 0 10px">Pide al organizador el <b>código del torneo</b> y <b>tu código personal de administrador</b> (en su app: Ajustes › Administradores › Agregar administrador). Verás y podrás editar exactamente el mismo torneo; los cambios se sincronizan solos.</p>
       <label class="campo">Código del torneo<input id="adCod" class="codigo-in" maxlength="7" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="QMB-482" value="${esc(codigoInicial || '')}"></label>
       <label class="campo">Código de administrador<input id="adClave" class="codigo-in" style="font-size:26px!important;letter-spacing:3px" maxlength="14" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX"></label>
       <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn naranja" data-si>Abrir torneo</button></div>
@@ -467,18 +469,160 @@
     });
   }
 
-  async function crearClaveAdmin(t, cambiar) {
-    if (!(await asegurarMonitor(t))) return;
-    if (cambiar && !(await confirmar('Se creará un código nuevo. Quienes abrieron el torneo con el código anterior dejarán de poder editarlo hasta que les compartas el nuevo.', 'Cambiar código'))) return;
+  // ---------- Perfil del organizador ----------
+  // Quien administra torneos se identifica una vez; el perfil se guarda en el servidor para el panel del creador de la app.
+  const perfilListo = () => !!(db.perfil && db.perfil.nombre && db.perfil.foto && db.perfil.acepto);
+  function nuevoUuid() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    const b = new Uint8Array(16); crypto.getRandomValues(b); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+    const h = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+    return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+  }
+  const plataforma = () => { try { return Cap && Cap.getPlatform ? Cap.getPlatform() : 'web'; } catch (e) { return 'web'; } };
+
+  let perfilEnCurso = false;
+  async function registrarPerfil() {
+    if (!Nube || !perfilListo() || perfilEnCurso || !db.perfil.pendiente) return;
+    perfilEnCurso = true;
+    const pf = db.perfil;
     try {
-      const r = await Nube.adminCrear(t.monitor.codigo, t.monitor.secreto);
-      t.monitor.claveAdmin = r.clave; guardar(true, true); render(); programarSinc(5000);
-      toast('Código de administrador listo.');
-    } catch (e) { toast('No se pudo crear: ' + e.message, 6000); }
+      await Nube.orgGuardar(pf.id, pf.token, { nombre: pf.nombre, celular: pf.celular, correo: pf.correo, municipio: pf.municipio, institucion: pf.institucion,
+        foto: pf.fotoSubida === pf.foto ? null : pf.foto, acepto: true, plataforma: plataforma(), version: VERSION });
+      pf.fotoSubida = pf.foto; pf.pendiente = false; pf.registrado = true;
+      Nube.fijarOrg(pf.id); guardar(true, true); avisarUso(true);
+    } catch (e) {
+      if (/token incorrecto/.test(e.message)) { pf.id = nuevoUuid(); pf.token = Nube.nuevoSecreto(); pf.fotoSubida = null; pf.registrado = false; guardar(true, true); }
+      setTimeout(() => { perfilEnCurso = false; registrarPerfil(); }, 60000); return;
+    } finally { perfilEnCurso = false; }
   }
 
-  function textoAdmin(t) {
-    return `Administra el torneo «${t.nombre}» en Pitazo.\n\nDesde internet: ${MONITOR_URL}admin.html#${t.monitor.codigo.replace('-', '')}\nO en la app Pitazo: Ajustes › Abrir con código de administrador.\n\nCódigo del torneo: ${t.monitor.codigo}\nCódigo de administrador: ${t.monitor.claveAdmin}\n\nCon este código se puede editar todo el torneo: compártelo solo con quien vaya a administrarlo.`;
+  let ultimoAviso = 0;
+  function avisarUso(forzar) {
+    if (!Nube || LINK || !db.dispositivo) return;
+    if (!forzar && Date.now() - ultimoAviso < 30 * 60000) return;
+    ultimoAviso = Date.now();
+    const t = torneo();
+    Nube.ping(db.dispositivo, nativo ? 'app' : 'web', VERSION, plataforma(), t && t.monitor && t.monitor.activo ? t.monitor.codigo : null).catch(() => { ultimoAviso = 0; });
+  }
+
+  function vistaPerfil(obligatorio) {
+    const pf = Object.assign({ nombre: '', celular: '', correo: '', municipio: '', institucion: '', foto: '', acepto: false }, db.perfil || {});
+    cabecera(obligatorio ? 'Bienvenido' : 'Mi perfil', 'Organizador de torneos');
+    $view.innerHTML = `<div class="tarjeta">
+      ${obligatorio ? '<h2>Identifícate como organizador</h2><p class="nota" style="margin:0 0 12px">Antes de crear o administrar torneos, cuéntanos quién eres. Se pide una sola vez y sirve para saber quién administra cada torneo.</p>' : '<h2>Tus datos</h2>'}
+      <div class="perfil-foto"><button class="perfil-img" id="pfFoto" aria-label="Tomar o elegir foto">${pf.foto ? `<img src="${esc(pf.foto)}" alt="Tu foto">` : ICO.foto}</button>
+        <div><b>Tu foto</b><p class="nota" style="margin:2px 0 0">Una foto de tu cara. La ven los demás administradores de tus torneos.</p></div></div>
+      <label class="campo">Nombre completo<input id="pfNom" maxlength="80" autocomplete="name" value="${esc(pf.nombre)}" placeholder="Nombre y apellido"></label>
+      <label class="campo">Celular o WhatsApp<input id="pfCel" inputmode="tel" maxlength="20" autocomplete="tel" value="${esc(pf.celular)}" placeholder="300 123 4567"></label>
+      <label class="campo">Correo<input id="pfCor" type="email" inputmode="email" maxlength="120" autocomplete="email" value="${esc(pf.correo)}" placeholder="nombre@correo.com"></label>
+      <label class="campo">Municipio<input id="pfMun" maxlength="80" value="${esc(pf.municipio)}" placeholder="Ej.: Quimbaya, Quindío"></label>
+      <label class="campo">Institución, club o barrio<input id="pfIns" maxlength="120" value="${esc(pf.institucion)}" placeholder="Ej.: IE Simón Bolívar"></label>
+      <label class="check-fila"><input type="checkbox" id="pfAcep" ${pf.acepto ? 'checked' : ''}><span>Autorizo el tratamiento de estos datos (Ley 1581 de 2012) solo para administrar Pitazo y que su creador me contacte por temas de la app. Puedo pedir que los corrijan o borren.</span></label>
+      <p class="nota" id="pfEst" role="status"></p>
+      <button class="btn naranja ancho" id="pfOk">${obligatorio ? 'Continuar' : 'Guardar'}</button>
+      ${obligatorio ? '' : '<button class="btn claro ancho" id="pfNo" style="margin-top:8px">Cancelar</button>'}</div>`;
+    let foto = pf.foto;
+    $('#pfFoto').onclick = async () => {
+      try {
+        const src = await obtenerImagen('Tu foto');
+        if (!src) return;
+        foto = await redimensionar(src, 320, true);
+        if (foto.length > 110000) foto = await redimensionar(src, 220, true);
+        $('#pfFoto').innerHTML = `<img src="${esc(foto)}" alt="Tu foto">`;
+      } catch (e) { toast(e.message); }
+    };
+    if ($('#pfNo')) $('#pfNo').onclick = () => atras();
+    $('#pfOk').onclick = () => {
+      const v = (id) => $(id).value.trim().replace(/\s+/g, ' ');
+      const d = { nombre: v('#pfNom'), celular: v('#pfCel'), correo: v('#pfCor').toLowerCase(), municipio: v('#pfMun'), institucion: v('#pfIns') };
+      const est = $('#pfEst');
+      const falta = !foto ? 'Agrega tu foto.' : d.nombre.length < 5 || d.nombre.indexOf(' ') < 0 ? 'Escribe tu nombre y apellido.' :
+        d.celular.replace(/\D/g, '').length < 7 ? 'Escribe un celular válido.' : !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.correo) ? 'Escribe un correo válido.' :
+        d.municipio.length < 3 ? 'Escribe tu municipio.' : d.institucion.length < 2 ? 'Escribe tu institución, club o barrio.' :
+        !$('#pfAcep').checked ? 'Debes autorizar el tratamiento de los datos para continuar.' : '';
+      if (falta) { est.textContent = falta; est.style.color = 'var(--rojo)'; return; }
+      const previo = db.perfil || {};
+      db.perfil = Object.assign({}, previo, d, { foto, acepto: true, pendiente: true, id: previo.id || nuevoUuid(), token: previo.token || Nube.nuevoSecreto() });
+      guardar(true, true);
+      registrarPerfil();
+      if (obligatorio) { render(); toast('¡Listo, ' + d.nombre.split(' ')[0] + '! Ya puedes crear o administrar torneos.'); arranqueAdmin(); } else { atras(); toast('Perfil guardado.'); }
+    };
+  }
+
+  // ---------- Administradores del torneo ----------
+  const hayOtrosAdmins = (t) => !!(t.monitor && ((t.monitor.claves && Object.keys(t.monitor.claves).length) || (t.monitor.equipoAdmin && (t.monitor.equipoAdmin.admins || []).length)));
+  const fechaCorta = (iso) => { try { return new Date(iso).toLocaleString('es-CO', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } };
+  function avatar(nombre, foto) {
+    return foto ? `<img class="avatar" src="${esc(foto)}" alt="">` : `<span class="avatar ini">${esc(((nombre || '?').trim()[0] || '?').toUpperCase())}</span>`;
+  }
+  async function cargarAdmins(t) {
+    if (!Nube || !t.monitor || !t.monitor.activo) return;
+    try {
+      const r = await Nube.admins(t.monitor.codigo, t.monitor.secreto);
+      t.monitor.equipoAdmin = r; t.monitor.equipoAdminHora = Date.now(); guardar(false, true);
+      const caja = document.getElementById('listaAdmins');
+      if (caja && torneo() === t) caja.innerHTML = htmlAdmins(t);
+      enlazarAdmins(t);
+    } catch (e) { if (e.clave && t.monitor.admin) { t.monitor.revocado = true; guardar(true, true); } }
+  }
+  function htmlAdmins(t) {
+    const r = t.monitor.equipoAdmin;
+    if (!r) return '<p class="nota">Cargando administradores…</p>';
+    const duenoYo = !t.monitor.admin;
+    const d = r.dueno;
+    let h = `<div class="fila-admin">${avatar(d ? d.nombre : 'Organizador', d && d.foto)}<div class="fa-txt"><b>${esc(d ? d.nombre : duenoYo ? (db.perfil && db.perfil.nombre) || 'Tú' : 'Organizador')}</b><span>Creador del torneo${duenoYo ? ' · tú' : ''}${d && d.municipio ? ' · ' + esc(d.municipio) : ''}</span></div></div>`;
+    for (const a of r.admins || []) {
+      const nombre = a.nombre || a.etiqueta || 'Aún sin usar';
+      const sub = (a.nombre && a.etiqueta ? 'Para: ' + esc(a.etiqueta) + ' · ' : '') + (a.ultimo_uso ? 'Activo ' + esc(fechaCorta(a.ultimo_uso)) : 'Todavía no ha entrado') + (a.yo ? ' · tú' : '');
+      const guardada = duenoYo && t.monitor.claves && t.monitor.claves[a.id];
+      h += `<div class="fila-admin">${avatar(nombre, a.foto)}<div class="fa-txt"><b>${esc(nombre)}</b><span>${sub}</span></div>
+        ${guardada ? `<button class="mini" data-adsh="${esc(a.id)}" aria-label="Compartir código">${ICO.compartir}</button>` : ''}
+        ${duenoYo ? `<button class="mini" data-adq="${esc(a.id)}" aria-label="Quitar administrador">${ICO.borrar}</button>` : ''}</div>`;
+    }
+    if (!(r.admins || []).length) h += '<p class="nota" style="margin:6px 0 0">Todavía no hay más administradores.</p>';
+    return h;
+  }
+  function enlazarAdmins(t) {
+    $$('[data-adsh]').forEach(b => { b.onclick = () => compartirTexto('Administrar ' + t.nombre, textoAdmin(t, t.monitor.claves[b.dataset.adsh])); });
+    $$('[data-adq]').forEach(b => {
+      b.onclick = async () => {
+        if (!(await confirmar('Esa persona dejará de poder ver y editar el torneo. Los demás administradores siguen igual.', 'Quitar administrador', true))) return;
+        try {
+          await Nube.adminQuitar(t.monitor.codigo, t.monitor.secreto, b.dataset.adq);
+          if (t.monitor.claves) delete t.monitor.claves[b.dataset.adq];
+          guardar(true, true); toast('Administrador quitado.'); cargarAdmins(t);
+        } catch (e) { toast(e.message); }
+      };
+    });
+  }
+  function hojaNuevoAdmin(t) {
+    abrirHoja(`<h3>Nuevo administrador</h3>
+      <p class="nota" style="margin:0 0 10px">Se crea un código personal para una sola persona. Al entrar, se identifica con su nombre y foto, y puedes quitarle el acceso cuando quieras sin afectar a los demás.</p>
+      <label class="campo">¿Para quién es?<input id="naNom" maxlength="60" placeholder="Ej.: Sebas, profe de Educación Física"></label>
+      <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn naranja" data-si>Crear código</button></div>`, (pn) => {
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      pn.querySelector('[data-si]').onclick = async (ev) => {
+        const etiqueta = $('#naNom', pn).value.trim();
+        if (etiqueta.length < 2) { toast('Escribe para quién es el código.'); return; }
+        ev.currentTarget.disabled = true;
+        cerrarHoja();
+        try {
+          const r = await Nube.adminCrear(t.monitor.codigo, t.monitor.secreto, etiqueta);
+          t.monitor.claves = t.monitor.claves || {}; t.monitor.claves[r.id] = r.clave;
+          guardar(true, true); programarSinc(5000);
+          abrirHoja(`<h3>Código para ${esc(etiqueta)}</h3><div class="codigo-monitor" style="font-size:32px;letter-spacing:3px">${esc(r.clave)}</div>
+            <p class="nota" style="text-align:center;margin:4px 0 12px">Código del torneo: <b>${esc(t.monitor.codigo)}</b></p>
+            <div class="fila-btns"><button class="btn claro" data-no>Cerrar</button><button class="btn naranja" data-si>${ICO.compartir} Compartir</button></div>`, (p2) => {
+            p2.querySelector('[data-no]').onclick = cerrarHoja;
+            p2.querySelector('[data-si]').onclick = () => compartirTexto('Administrar ' + t.nombre, textoAdmin(t, r.clave));
+          }, () => { if (torneo() === t && nav.tab === 'ajustes') render(); cargarAdmins(t); });
+        } catch (e) { toast('No se pudo crear: ' + e.message, 6000); }
+      };
+    });
+  }
+
+  function textoAdmin(t, clave) {
+    return `Administra el torneo «${t.nombre}» en Pitazo.\n\nDesde internet: ${MONITOR_URL}admin.html#${t.monitor.codigo.replace('-', '')}\nO en la app Pitazo: Ajustes › Abrir con código de administrador.\n\nCódigo del torneo: ${t.monitor.codigo}\nTu código personal de administrador: ${clave}\n\nEs solo para ti: con él se puede editar todo el torneo.`;
   }
 
   async function compartirMonitor(t) {
@@ -510,9 +654,9 @@
   }
 
   // Los links necesitan que el torneo esté publicado (código y clave en el servidor).
-  async function asegurarMonitor(t) {
+  async function asegurarMonitor(t, para) {
     if (t.monitor && t.monitor.activo) return true;
-    if (!(await confirmar('Para usar links hay que publicar el torneo en el monitor (con un código). Cualquiera con el código podrá ver resultados y tablas.', 'Publicar'))) return false;
+    if (!(await confirmar('Para ' + (para || 'usar links') + ' hay que publicar el torneo en el monitor (con un código). Cualquiera con el código podrá ver resultados y tablas.', 'Publicar'))) return false;
     await activarMonitor(t);
     return !!(t.monitor && t.monitor.activo && estadoPub.ok);
   }
@@ -883,7 +1027,10 @@
     const arriba = nav.pila[nav.pila.length - 1];
     const t = torneo();
     let enVivo = false;
+    document.body.classList.toggle('modo-perfil', !LINK && (!perfilListo() || !!(arriba && arriba.tipo === 'perfil')));
     if (LINK && !(arriba && arriba.tipo === 'partido' && t)) vistaLink();
+    else if (!LINK && !perfilListo()) vistaPerfil(true);
+    else if (arriba && arriba.tipo === 'perfil') vistaPerfil(false);
     else if (!t && !(arriba && arriba.tipo === 'nuevo')) { cabecera('Pitazo', 'Torneos deportivos'); vistaBienvenida(); }
     else if (arriba && arriba.tipo === 'equipo') vistaEquipo(arriba.id);
     else if (arriba && arriba.tipo === 'tarjetas') vistaTarjetas(arriba.id);
@@ -2868,7 +3015,9 @@
     const f = fam();
     const campos = DP.camposDe(t.deporte);
     const calHecho = t.partidos.length > 0 || !!t.llave;
+    const pf = db.perfil || {};
     $view.innerHTML = `
+      <button class="tarjeta perfil-mini" id="miPerfil">${avatar(pf.nombre, pf.foto)}<div class="fa-txt"><b>${esc(pf.nombre || 'Mi perfil')}</b><span>${esc([pf.institucion, pf.municipio].filter(Boolean).join(' · ') || 'Organizador')}${pf.pendiente ? ' · sin enviar' : ''}</span></div><span class="nota" style="margin:0">Editar</span></button>
       <div class="tarjeta"><h2>Torneo</h2>
         <label class="campo">Nombre<input id="cNom" maxlength="60" value="${esc(t.nombre)}"></label>
         <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">${DP.icono(t.deporte, 22)}<b>${esc(DP.deporte(t.deporte).nombre)}</b></div>
@@ -2908,16 +3057,12 @@
         <button class="btn naranja ancho" id="monOn">Publicar este torneo</button>`}
       </div>
       ${t.monitor && t.monitor.admin ? `<div class="tarjeta ${t.monitor.revocado ? 'borde-edit' : ''}"><h2>Administrado desde aquí</h2>
-        <p class="nota" style="margin:0 0 10px">Abriste este torneo con el código de administrador ${esc(t.monitor.claveVista || '')}. Ves y editas el mismo contenido que el organizador; los cambios se sincronizan solos cada pocos segundos.</p>
-        ${t.monitor.revocado ? '<p class="nota" style="color:var(--rojo)"><b>El código de administrador cambió o se quitó.</b> Pídele el nuevo al organizador para seguir editando.</p><button class="btn naranja ancho" id="admReabrir" style="margin-bottom:8px">Escribir el código nuevo</button>' : ''}
-        <button class="btn claro ancho" id="admSalir">Quitar de este dispositivo</button></div>` : `<div class="tarjeta"><h2>Administrar desde otro dispositivo</h2>
-        <p class="nota" style="margin:0 0 10px">Crea un código de administrador para abrir este mismo torneo desde internet (en cualquier computador o celular) o desde Pitazo en otro celular. Todos ven y editan el mismo contenido y los cambios se sincronizan solos.</p>
-        ${t.monitor && t.monitor.claveAdmin ? `<div class="codigo-monitor" style="font-size:34px;letter-spacing:3px">${esc(t.monitor.claveAdmin)}</div>
-          <p class="nota" style="text-align:center;margin:4px 0 10px">Código del torneo: <b>${esc(t.monitor.codigo)}</b> · ${esc(MONITOR_URL)}admin.html</p>
-          <div class="fila-btns"><button class="btn naranja" id="admShare">${ICO.compartir} Compartir</button><button class="btn suave" id="admCambiar">Cambiar código</button></div>
-          <button class="btn claro ancho" id="admQuitar" style="margin-top:8px">Quitar el código</button>
-          <p class="nota">Con este código se puede editar todo: compártelo solo con quien vaya a administrar.</p>` :
-          `<button class="btn naranja ancho" id="admCrear">Crear código de administrador</button>`}</div>`}
+        <p class="nota" style="margin:0 0 10px">Abriste este torneo con tu código personal ${esc(t.monitor.claveVista || '')}. Ves y editas el mismo contenido que el organizador; los cambios se sincronizan solos cada pocos segundos.</p>
+        ${t.monitor.revocado ? '<p class="nota" style="color:var(--rojo)"><b>El organizador te quitó el acceso o cambió tu código.</b> Pídele uno nuevo para seguir editando.</p><button class="btn naranja ancho" id="admReabrir" style="margin-bottom:8px">Escribir el código nuevo</button>' : `<div class="sub-t">Administradores</div><div id="listaAdmins">${htmlAdmins(t)}</div>`}
+        <button class="btn claro ancho" id="admSalir" style="margin-top:10px">Quitar de este dispositivo</button></div>` : `<div class="tarjeta"><h2>Administradores</h2>
+        <p class="nota" style="margin:0 0 10px">Cada administrador recibe su propio código para abrir este mismo torneo desde internet o desde Pitazo en otro celular. Todos ven y editan el mismo contenido, y puedes quitarle el acceso a uno sin afectar a los demás.</p>
+        ${t.monitor && t.monitor.activo ? `<div id="listaAdmins">${htmlAdmins(t)}</div>` : ''}
+        <button class="btn naranja ancho" id="admNuevo" style="margin-top:10px">${ICO.mas} Agregar administrador</button></div>`}
       ${linksActivos(t).length ? `<div class="tarjeta"><h2>Links activos</h2>${linksActivos(t).map(l => `<div class="fila-link"><div style="flex:1"><b>${l.tipo === 'arbitro' ? 'Árbitro' + (l.nombre ? ': ' + esc(l.nombre) : '') : 'Inscripción: ' + esc(nombreEq(l.equipo))}</b><div class="nota" style="margin:0">${l.tipo === 'arbitro' ? (l.partidos || []).length + ' partido' + ((l.partidos || []).length === 1 ? '' : 's') + ' · ' : ''}vence ${esc(venceTxt(l))}</div></div><button class="mini" data-lks="${esc(l.token)}" aria-label="Compartir">${ICO.compartir}</button><button class="mini" data-lkq="${esc(l.token)}" aria-label="Desactivar">${ICO.borrar}</button></div>`).join('')}</div>` : ''}
       <div class="tarjeta"><h2>Respaldo</h2>
         <p class="nota" style="margin:0 0 10px">Guarda una copia del torneo (por WhatsApp, Drive o correo) para no perderlo si cambias de celular.</p>
@@ -2982,13 +3127,10 @@
     $('#nuevoT').onclick = () => abrir({ tipo: 'nuevo' });
     $$('[data-t]').forEach(b => { b.onclick = () => { db.actual = b.dataset.t; guardar(); programarSinc(500); ir('inicio'); }; });
     $('#abrirAdm').onclick = () => hojaAbrirAdmin('');
-    if ($('#admCrear')) $('#admCrear').onclick = () => crearClaveAdmin(t, false);
-    if ($('#admCambiar')) $('#admCambiar').onclick = () => crearClaveAdmin(t, true);
-    if ($('#admShare')) $('#admShare').onclick = () => compartirTexto('Administrar ' + t.nombre, textoAdmin(t));
-    if ($('#admQuitar')) $('#admQuitar').onclick = async () => {
-      if (!(await confirmar('Quienes abrieron el torneo con el código de administrador dejarán de poder editarlo.', 'Quitar código', true))) return;
-      try { await Nube.adminQuitar(t.monitor.codigo, t.monitor.secreto); delete t.monitor.claveAdmin; guardar(true, true); render(); toast('Código de administrador quitado.'); } catch (e) { toast(e.message); }
-    };
+    if ($('#admNuevo')) $('#admNuevo').onclick = async () => { if (await asegurarMonitor(t, 'agregar administradores')) hojaNuevoAdmin(t); };
+    enlazarAdmins(t);
+    if (t.monitor && t.monitor.activo && !t.monitor.revocado && (!t.monitor.equipoAdminHora || Date.now() - t.monitor.equipoAdminHora > 15000)) cargarAdmins(t);
+    $('#miPerfil').onclick = () => abrir({ tipo: 'perfil' });
     if ($('#admSalir')) $('#admSalir').onclick = async () => {
       if (!(await confirmar('El torneo se quita solo de este dispositivo. En el servidor y en los demás dispositivos sigue igual.', 'Quitar de aquí', true))) return;
       db.torneos = db.torneos.filter(x => x.id !== t.id);
@@ -3060,10 +3202,10 @@
   if (AppP) {
     AppP.addListener('backButton', () => { if (!atras()) AppP.exitApp(); });
     AppP.addListener('pause', () => { guardar(true, true); });
-    AppP.addListener('resume', () => { programarPublicacion(true); programarRecoger(500); programarSinc(300); });
+    AppP.addListener('resume', () => { programarPublicacion(true); programarRecoger(500); programarSinc(300); registrarPerfil(); avisarUso(); });
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) guardar(true, true); else if (!LINK) { programarRecoger(500); programarSinc(300); } });
-  window.addEventListener('online', () => programarPublicacion(true));
+  window.addEventListener('online', () => { programarPublicacion(true); registrarPerfil(); });
 
   cargar().then(() => {
     if (!db.actual && db.torneos.length) db.actual = db.torneos[0].id;
@@ -3075,11 +3217,15 @@
     render();
     programarRecoger(1500);
     programarSinc(2000);
-    const h = location.hash.slice(1);
-    if (!nativo && document.body.dataset.modo === 'admin') {
-      const c = Nube.normalizarCodigo(h);
-      const ya = c && db.torneos.find(x => x.monitor && x.monitor.codigo === c);
-      if (ya) { db.actual = ya.id; render(); programarSinc(500); } else if (c || !db.torneos.length) hojaAbrirAdmin(c || '');
-    }
+    registrarPerfil(); avisarUso(true);
+    if (perfilListo()) arranqueAdmin();
   });
+
+  // En la página web de administración: abrir el torneo del enlace (después de identificarse).
+  function arranqueAdmin() {
+    if (nativo || document.body.dataset.modo !== 'admin') return;
+    const c = Nube.normalizarCodigo(location.hash.slice(1));
+    const ya = c && db.torneos.find(x => x.monitor && x.monitor.codigo === c);
+    if (ya) { db.actual = ya.id; render(); programarSinc(500); } else if (c || !db.torneos.length) hojaAbrirAdmin(c || '');
+  }
 })();

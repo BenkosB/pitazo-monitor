@@ -26,6 +26,7 @@
     return /^[A-Z2-9]{3}-[A-Z2-9]{3}$/.test(c) ? c : null;
   }
 
+  let orgId = null;
   async function rpc(fn, cuerpo, ms) {
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), ms || 15000);
@@ -68,10 +69,17 @@
   const api = {
     nuevoCodigo, nuevoSecreto, normalizarCodigo, normalizarClave,
     // base: versión del servidor que conoce este dispositivo; si otro publicó después, responde { conflicto, datos }.
-    publicar: (codigo, secreto, datos, escudos, base) => rpc('pitazo_publicar', { p_codigo: codigo, p_secreto: secreto, p_datos: datos, p_escudos: escudos, p_base: base == null ? null : base }, 30000),
-    adminCrear: (codigo, secreto) => rpc('pitazo_admin_crear', { p_codigo: codigo, p_secreto: secreto }),
-    adminQuitar: (codigo, secreto) => rpc('pitazo_admin_quitar', { p_codigo: codigo, p_secreto: secreto }),
-    adminEntrar: (codigo, clave) => rpc('pitazo_admin_entrar', { p_codigo: codigo, p_clave: clave }, 30000),
+    publicar: (codigo, secreto, datos, escudos, base) => rpc('pitazo_publicar', { p_codigo: codigo, p_secreto: secreto, p_datos: datos, p_escudos: escudos, p_base: base == null ? null : base, p_org: orgId }, 30000),
+    // Administradores: cada uno con su código personal.
+    adminCrear: (codigo, secreto, etiqueta) => rpc('pitazo_admin_crear', { p_codigo: codigo, p_secreto: secreto, p_etiqueta: etiqueta || null }),
+    adminQuitar: (codigo, secreto, id) => rpc('pitazo_admin_quitar', { p_codigo: codigo, p_secreto: secreto, p_id: id || null }),
+    adminEntrar: (codigo, clave) => rpc('pitazo_admin_entrar', { p_codigo: codigo, p_clave: clave, p_org: orgId }, 30000),
+    admins: (codigo, secreto) => rpc('pitazo_admins', { p_codigo: codigo, p_secreto: secreto }, 20000),
+    // Perfil del organizador y conteo anónimo de uso.
+    fijarOrg: (id) => { orgId = id || null; },
+    orgGuardar: (id, token, datos) => rpc('pitazo_org_guardar', { p_id: id || null, p_token: token, p_datos: datos }, 30000),
+    ping: (dispositivo, tipo, version, plataforma, codigo) => rpc('pitazo_ping', { p_dispositivo: dispositivo, p_tipo: tipo, p_version: version || null, p_plataforma: plataforma || null, p_org: orgId, p_codigo: codigo || null }, 15000),
+    panel: (clave) => rpc('pitazo_panel', { p_clave: clave }, 30000),
     ver: (codigo, version, conEscudos) => rpc('pitazo_ver', { p_codigo: codigo, p_version: version || 0, p_escudos: conEscudos !== false }, 20000),
     borrar: (codigo, secreto) => rpc('pitazo_borrar', { p_codigo: codigo, p_secreto: secreto }),
     // Links para árbitros y delegados

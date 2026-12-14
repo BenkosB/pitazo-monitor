@@ -372,3 +372,22 @@ details summary { cursor: pointer; }
 .acc.acc-tejo span { line-height: 1.1; font-weight: 800; }
 .acc.acc-tejo small { font-family: var(--disp); font-size: 15px; opacity: .8; }
 .acc.acc-tejo.gol { font-size: 14px; }
+
+/* Perfil del organizador y administradores */
+body.modo-perfil #tabs { display: none; }
+body.modo-perfil main { padding-bottom: calc(24px + var(--seg-bot)); }
+.perfil-foto { display: flex; gap: 14px; align-items: center; margin: 4px 0 16px; }
+.perfil-img { flex: none; width: 88px; height: 88px; border-radius: 50%; border: 2px dashed var(--linea-2); background: var(--campo); color: var(--tinta-2); display: grid; place-items: center; overflow: hidden; padding: 0; }
+.perfil-img svg { width: 32px; height: 32px; }
+.perfil-img img { width: 100%; height: 100%; object-fit: cover; }
+.check-fila { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; color: var(--tinta-2); margin: 4px 0 10px; line-height: 1.4; }
+.check-fila input { flex: none; width: 22px; height: 22px; margin-top: 1px; accent-color: var(--acento); }
+.avatar { flex: none; width: 42px; height: 42px; border-radius: 50%; object-fit: cover; border: 1px solid var(--linea-2); }
+.avatar.ini { display: grid; place-items: center; background: var(--campo); color: #fff; font-family: var(--disp); font-weight: 800; font-size: 19px; }
+.fila-admin { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--linea); }
+.fila-admin:last-child { border-bottom: 0; }
+.fa-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fa-txt b { color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fa-txt span { font-size: 12.5px; color: var(--tinta-2); }
+.perfil-mini { display: flex; width: 100%; gap: 12px; align-items: center; text-align: left; color: inherit; font: inherit; cursor: pointer; }
+.sub-t { font-size: 12px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase; color: var(--tinta-2); margin: 6px 0 2px; }

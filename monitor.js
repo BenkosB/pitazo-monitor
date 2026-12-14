@@ -6,6 +6,7 @@
   const T = window.Torneo, ES = window.Escudos, Nube = window.Nube, V = window.Vistas, DP = window.Deportes, TJ = window.Tarjeta;
   const Cap = window.Capacitor;
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
+  const VERSION = '2.5.0';
   const AppP = nativo && Cap.Plugins ? Cap.Plugins.App : null;
   const Share = nativo && Cap.Plugins ? Cap.Plugins.Share : null;
   const FS = nativo && Cap.Plugins ? Cap.Plugins.Filesystem : null;
@@ -171,6 +172,7 @@
         aplicar(r); error = ''; ultimoOk = Date.now();
         if (needEscudos()) aplicar(await Nube.ver(codigo, 0, true)); // cambiaron las fotos de escudo
         if (primera) recordar(codigo, t.nombre);
+        contarVista();
         if (cambio || primera) render();
       }
     } catch (e) {
@@ -179,6 +181,15 @@
     }
     pintarEstado();
     programar();
+  }
+  // Conteo anónimo: solo un identificador al azar de este dispositivo, sin datos personales.
+  let ultimaVista = { codigo: null, hora: 0 };
+  function contarVista() {
+    if (!Nube.ping || (ultimaVista.codigo === codigo && Date.now() - ultimaVista.hora < 30 * 60000)) return;
+    let id = leerLS('pitazo_mon_disp', '');
+    if (!/^[a-z0-9]{8,40}$/.test(id)) { id = Date.now().toString(36) + Math.random().toString(36).slice(2, 10); escribirLS('pitazo_mon_disp', id); }
+    ultimaVista = { codigo, hora: Date.now() };
+    Nube.ping(id, nativo ? 'monitor' : 'monitor-web', VERSION, nativo && Cap.getPlatform ? Cap.getPlatform() : 'web', codigo).catch(() => { ultimaVista.hora = 0; });
   }
   // pide de nuevo los escudos si apareció un equipo con foto que no tenemos
   function needEscudos() { return !!(t && (t.firmaEscudos || null) !== firmaLocal); }
