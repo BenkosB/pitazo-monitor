@@ -124,11 +124,11 @@
   function notaPuntos(t) {
     const f = fam(t), p = t.config.puntos;
     if (f === 'ajedrez') return 'Victoria 1, tablas ½, derrota 0; ronda libre 1. Desempate: Buchholz menos el peor rival (Bu-1), Buchholz (Bu: suma de los puntos de los rivales), Sonneborn-Berger (SB: puntos de los rivales ganados y la mitad de los empatados) y victorias.';
-    if (f === 'tejo') return `Puntos: ${p.g} por ganar y ${p.p} por perder. Desempate: más moñonas, embocinadas y mechas, más puntos a favor (PF), menos en contra (PC) y diferencia.`;
-    if (f === 'voleibol' && t.deporte !== 'voleibol') return `Puntos: ${p.g} por ganar y ${p.p} por perder. Desempate: partidos ganados, relación de sets, relación de ${t.config.marcaSets === 'juegos' ? 'juegos' : 'puntos'} y resultado entre ellos.`;
-    if (f === 'voleibol') return `Orden: partidos ganados, puntos (ganar sin llegar al set decisivo ${p.g}; en el decisivo ${p.g5 != null ? p.g5 : 2} al ganador y ${p.p5 != null ? p.p5 : 1} al perdedor), relación de sets, relación de puntos y juego limpio.`;
-    if (f === 'baloncesto') return `Puntos: ${p.g} por ganar y ${p.p} por perder. Desempate: resultado entre ellos, diferencia, puntos a favor y juego limpio (menos tarjetas y menos faltas).`;
-    return `Puntos: ganar ${p.g}, empatar ${p.e}. Desempate: diferencia de gol, goles a favor, resultado entre ellos y juego limpio: menos tarjetas (amarilla 1, roja 3) y, si siguen iguales, menos faltas acumuladas.`;
+    if (f === 'tejo') return `Puntos: ${p.g} por ganar y ${p.p} por perder. Desempate: más moñonas, embocinadas y mechas, más puntos a favor (PF), menos en contra (PC), diferencia y, por último, sorteo.`;
+    if (f === 'voleibol' && t.deporte !== 'voleibol') return `Puntos: ${p.g} por ganar y ${p.p} por perder. Desempate: partidos ganados, relación de sets, relación de ${t.config.marcaSets === 'juegos' ? 'juegos' : 'puntos'}, resultado entre ellos y, por último, sorteo.`;
+    if (f === 'voleibol') return `Orden: partidos ganados, puntos (ganar sin llegar al set decisivo ${p.g}; en el decisivo ${p.g5 != null ? p.g5 : 2} al ganador y ${p.p5 != null ? p.p5 : 1} al perdedor), relación de sets, relación de puntos, juego limpio y, por último, sorteo.`;
+    if (f === 'baloncesto') return `Puntos: ${p.g} por ganar y ${p.p} por perder. Desempate: resultado entre ellos, diferencia, puntos a favor, juego limpio (menos tarjetas y menos faltas) y, por último, sorteo.`;
+    return `Puntos: ganar ${p.g}, empatar ${p.e}. Desempate: diferencia de gol, goles a favor, resultado entre ellos y juego limpio: menos tarjetas (amarilla 1, roja 3) y, si siguen iguales, menos faltas acumuladas. Al final, sorteo.`;
   }
 
   function posicionesHTML(ctx) {

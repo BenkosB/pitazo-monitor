@@ -10,6 +10,17 @@
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   }
 
+  // Último desempate: sorteo. Si el organizador hizo un sorteo (t.sorteo, lista de ids) se usa
+  // ese orden; si no, un número fijo que sale del torneo y del equipo, igual en la app y en el
+  // monitor, en vez del orden alfabético que favorecía siempre a los mismos nombres.
+  function claveSorteo(t, id) {
+    if (Array.isArray(t.sorteo)) { const k = t.sorteo.indexOf(id); if (k >= 0) return k; }
+    let h = 2166136261;
+    const s = String(t.id || '') + ':' + id;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    return 1000 + h / 4294967296;
+  }
+
   const ELIM = ['dieciseisavos', 'octavos', 'cuartos', 'semi', 'tercero', 'final'];
   const RONDAS_POR_TAMANO = { 2: ['final'], 4: ['semi', 'final'], 8: ['cuartos', 'semi', 'final'],
     16: ['octavos', 'cuartos', 'semi', 'final'], 32: ['dieciseisavos', 'octavos', 'cuartos', 'semi', 'final'] };
@@ -367,10 +378,9 @@
       filas[id].dg = filas[id].gf - filas[id].gc;
       filas[id].forma = filas[id].forma.slice(-5);
     }
-    const nombre = {}; for (const e of t.equipos) nombre[e.id] = e.nombre || '';
     const orden = t.equipos.map(e => e.id);
     const lista = Object.values(filas).sort((x, y) => (y.pts - x.pts) || (y.bh1 - x.bh1) || (y.bh - x.bh) || (y.sb - x.sb) || (y.pg - x.pg) ||
-      ((t.config.formato === 'suizo') ? orden.indexOf(x.eq) - orden.indexOf(y.eq) : nombre[x.eq].localeCompare(nombre[y.eq], 'es')));
+      ((t.config.formato === 'suizo') ? orden.indexOf(x.eq) - orden.indexOf(y.eq) : claveSorteo(t, x.eq) - claveSorteo(t, y.eq)));
     lista.forEach((f, k) => { f.pos = k + 1; });
     return lista;
   }
@@ -394,8 +404,6 @@
       if (fam === 'tejo') filas[id].fig = figurasTejo(id, jugados);
       filas[id].forma = filas[id].forma.slice(-5);
     }
-    const nombre = {};
-    for (const e of t.equipos) nombre[e.id] = e.nombre || '';
     const razon = (a, b) => b === 0 ? (a > 0 ? Infinity : 0) : a / b;
     const base = fam === 'tejo' ? ordenTejo : fam === 'voleibol'
       ? (x, y) => (y.pg - x.pg) || (y.pts - x.pts) || (razon(y.sg, y.sp) - razon(x.sg, x.sp)) || (razon(y.gf, y.gc) - razon(x.gf, x.gc))
@@ -416,9 +424,9 @@
         for (const p of jugados) if (ids.indexOf(p.local) >= 0 && ids.indexOf(p.visita) >= 0) sumar(t, mini, p);
         for (const id of ids) mini[id].dg = mini[id].gf - mini[id].gc;
         grupoE.sort((x, y) =>
-          (mini[y.eq].pts - mini[x.eq].pts) || (mini[y.eq].dg - mini[x.eq].dg) ||
+          (mini[y.eq].pts - mini[x.eq].pts) || (mini[y.eq].dg - mini[x.eq].dg) || (mini[y.eq].gf - mini[x.eq].gf) ||
           (fam === 'baloncesto' ? ((y.dg - x.dg) || (y.gf - x.gf)) : 0) ||
-          (x.fp - y.fp) || (x.fa - y.fa) || nombre[x.eq].localeCompare(nombre[y.eq], 'es'));
+          (x.fp - y.fp) || (x.fa - y.fa) || claveSorteo(t, x.eq) - claveSorteo(t, y.eq));
       }
       salida.push.apply(salida, grupoE);
       i = j;
@@ -633,6 +641,35 @@
     return avanzarFase(t);
   }
 
+  // Primera ronda a partir de la siembra, cambiando de lugar equipos del mismo nivel (todos los
+  // segundos entre sí, etc.) para que dos equipos del mismo grupo no se crucen de entrada.
+  function primeraSinRepetirGrupo(siembra, grupoDe, nivel) {
+    const S = potenciaDe2(siembra.length);
+    const pos = ordenSiembra(S);
+    const pares = [];
+    for (let i = 0; i < S; i += 2) pares.push([siembra[pos[i] - 1] || null, siembra[pos[i + 1] - 1] || null]);
+    const choca = (par) => par[0] && par[1] && grupoDe[par[0]] === grupoDe[par[1]];
+    for (let vuelta = 0; vuelta < 50 && pares.some(choca); vuelta++) {
+      const i = pares.findIndex(choca);
+      // se mueve el de peor nivel del par en conflicto
+      const lado = nivel[pares[i][0]] >= nivel[pares[i][1]] ? 0 : 1;
+      const e = pares[i][lado];
+      let hecho = false;
+      for (let j = 0; j < pares.length && !hecho; j++) {
+        if (j === i) continue;
+        for (let l = 0; l < 2 && !hecho; l++) {
+          const f = pares[j][l];
+          if (!f || nivel[f] !== nivel[e]) continue;
+          const ni = pares[i].slice(), nj = pares[j].slice();
+          ni[lado] = f; nj[l] = e;
+          if (!choca(ni) && !choca(nj)) { pares[i] = ni; pares[j] = nj; hecho = true; }
+        }
+      }
+      if (!hecho) break; // no hay cambio posible (por ejemplo, un solo grupo)
+    }
+    return pares;
+  }
+
   // Clasificados de liga o de grupos y cómo se cruzan en la primera ronda.
   function cruces(t) {
     const cfg = t.config;
@@ -641,7 +678,9 @@
       const k = Math.max(1, cfg.pasanPorGrupo || 2);
       const tb = {}; g.forEach(x => { tb[x] = tabla(t, x).map(f => f.eq); });
       const q = (letra, pos) => tb[letra][pos - 1] || null;
-      if (k === 2) {
+      // Con 2, 4 u 8 grupos y 2 clasificados, cruce clásico (1.º de un grupo contra 2.º del vecino).
+      // Con otra cantidad de grupos se usa la siembra general, que también evita repetir grupo.
+      if (k === 2 && [2, 4, 8].includes(g.length)) {
         const a = [], b = [];
         for (let i = 0; i < g.length; i += 2) {
           const x = g[i], y = g[i + 1] || g[i];
@@ -653,9 +692,12 @@
         return { primera: [[q('A', 1), q('B', 4)], [q('B', 2), q('A', 3)], [q('B', 1), q('A', 4)], [q('A', 2), q('B', 3)]] };
       }
       // otros casos: primeros de grupo como mejores cabezas de serie, luego segundos, etc.
-      const siembra = [];
-      for (let pos = 1; pos <= k; pos++) for (const x of g) if (q(x, pos)) siembra.push(q(x, pos));
-      return { siembra: siembra };
+      const siembra = [], grupoDe = {}, nivel = {};
+      for (let pos = 1; pos <= k; pos++) for (const x of g) {
+        const e = q(x, pos);
+        if (e) { siembra.push(e); grupoDe[e] = x; nivel[e] = pos; }
+      }
+      return { primera: primeraSinRepetirGrupo(siembra, grupoDe, nivel) };
     }
     const n = Math.min(cfg.clasifican || 0, t.equipos.length);
     return { siembra: tabla(t).slice(0, n).map(f => f.eq) };

@@ -125,7 +125,7 @@
 
   // ---------- Monitor en vivo (publicación en el servidor) ----------
   const MONITOR_URL = 'https://benkosb.github.io/pitazo-monitor/';
-  const VERSION = '2.6.0';
+  const VERSION = '2.7.0';
   const Nube = window.Nube;
   let tPub = null, pubEnCurso = false, pubPendiente = false;
   const estadoPub = { ok: null, txt: '', hora: 0 };
@@ -145,6 +145,7 @@
       if (e.escudo && e.escudo.tipo === 'img') { escudos[e.id] = e.escudo.src; e.escudo = { tipo: 'img', ref: true }; }
       delete e.nuevo;
       for (const j of e.jugadores) {
+        if (t.config.fotosMonitor === false) { delete j.foto; delete j.fotoRef; delete j.conFoto; continue; }
         if (j.foto) { j.conFoto = hashTexto(j.foto); delete j.foto; } else if (j.fotoRef) j.conFoto = j.fotoRef;
         delete j.fotoRef;
       }
@@ -341,10 +342,12 @@
         n.escudo = src ? { tipo: 'img', src } : { tipo: 'img', src: '', falta: true };
       }
       for (const j of n.jugadores || []) {
+        const lj = loc && (loc.jugadores || []).find(x => x.id === j.id);
         if (j.conFoto) {
-          const lj = loc && (loc.jugadores || []).find(x => x.id === j.id);
           if (lj && lj.foto && hashTexto(lj.foto) === j.conFoto) j.foto = lj.foto;
           else j.fotoRef = j.conFoto;
+        } else if (lj && lj.foto && datos.config && datos.config.fotosMonitor === false) {
+          j.foto = lj.foto; // con las fotos apagadas en el monitor no viajan: se conserva la local
         }
         delete j.conFoto;
       }
@@ -797,7 +800,9 @@
   async function publicarAntes(t) {
     if (!t.monitor || !t.monitor.activo) return;
     clearTimeout(tPub);
-    try { const pq = paqueteMonitor(t); await Nube.publicar(t.monitor.codigo, t.monitor.secreto, pq.datos, pq.firma !== t.monitor.firmaEscudos ? pq.escudos : null); t.monitor.firmaEscudos = pq.firma; await subirFotos(t); } catch (e) { programarPublicacion(); }
+    // Usa la publicación normal, que revisa la versión y fusiona si otro administrador publicó antes.
+    for (let i = 0; pubEnCurso && i < 40; i++) await new Promise(r => setTimeout(r, 250));
+    await publicarAhora();
   }
 
   async function quitarLink(t, l) {
@@ -892,7 +897,8 @@
     const llegan = ins.jugadores.filter(j => j && typeof j.nombre === 'string' && j.nombre.trim()).slice(0, 60).map(j => ({
       id: idValido(j.id) ? j.id : T.uid(), nombre: PL.titulo(String(j.nombre).trim().slice(0, 60)),
       numero: /^\d{1,3}$/.test(String(j.numero == null ? '' : j.numero)) ? parseInt(j.numero, 10) : null,
-      arquero: !!j.arquero, foto: typeof (ins.fotos || {})[j.id] === 'string' ? ins.fotos[j.id] : null }));
+      arquero: !!j.arquero, foto: typeof (ins.fotos || {})[j.id] === 'string' ? ins.fotos[j.id] : null, autoriza: j.autorizaFoto === true }));
+    const fotoSinPermiso = llegan.some(j => j.foto && !j.autoriza);
     const actuales = new Map(e.jugadores.map(j => [j.id, j]));
     const nuevos = llegan.filter(j => !actuales.has(j.id));
     const cambian = llegan.filter(j => { const a = actuales.get(j.id); return a && (a.nombre !== j.nombre || a.numero !== j.numero || !!a.arquero !== j.arquero || j.foto); });
@@ -902,6 +908,7 @@
     const li = (j, extra) => `<div class="fila-ins">${j.foto ? `<img src="${esc(j.foto)}" alt="">` : '<i></i>'}<b>${j.numero != null ? esc(j.numero) + ' · ' : ''}${esc(j.nombre)}${j.arquero ? ' (A)' : ''}</b>${extra || ''}</div>`;
     abrirHoja(`<h3>Inscripción de ${esc(e.nombre)}</h3>
       <p class="nota" style="margin:0 0 8px">${ins.delegado ? 'Enviada por ' + esc(ins.delegado) + ' · ' : ''}${new Date(ins.actualizado).toLocaleString('es-CO')}</p>
+      ${fotoSinPermiso ? '<p class="nota" style="margin:0 0 8px"><b>Ojo:</b> trae fotos sin la casilla de autorización del acudiente (formulario anterior). Pide la autorización antes de mostrarlas en el monitor.</p>' : ''}
       ${nuevos.length ? `<div class="paso-t">Jugadores nuevos (${nuevos.length})</div>${nuevos.map(j => li(j)).join('')}` : ''}
       ${cambian.length ? `<div class="paso-t">Datos que cambian (${cambian.length})</div>${cambian.map(j => li(j, j.foto ? '<span class="etq">foto</span>' : '')).join('')}` : ''}
       ${faltan.length ? `<div class="paso-t">No vienen en la inscripción</div>${faltan.map(j => `<label class="chk"><input type="checkbox" data-quitar="${esc(j.id)}" ${usados.has(j.id) ? 'disabled' : ''}><span><b>${esc(j.nombre)}</b><small>${usados.has(j.id) ? 'Tiene jugadas registradas: se queda' : 'Marcar para quitarlo del equipo'}</small></span></label>`).join('')}` : ''}
@@ -931,7 +938,9 @@
     const mon = t.monitor;
     mon.fotos = mon.fotos || {};
     const actuales = {};
-    for (const e of t.equipos) for (const j of e.jugadores) if (j.foto) actuales[j.id] = j.foto;
+    // Las fotos de jugadores se suben salvo que el organizador las apague;
+    // si las apaga, se borran del servidor las que ya estaban.
+    if (t.config.fotosMonitor !== false) for (const e of t.equipos) for (const j of e.jugadores) if (j.foto) actuales[j.id] = j.foto;
     const borrar = Object.keys(mon.fotos).filter(id => !actuales[id]);
     const cambios = Object.keys(actuales).filter(id => mon.fotos[id] !== hashTexto(actuales[id]));
     if (!borrar.length && !cambios.length) return;
@@ -2885,10 +2894,12 @@
     if (posteriores.empezados || siguiente) re.disabled = true;
     if (siguiente) re.insertAdjacentHTML('afterend', '<p class="nota">Ya se emparejó la ronda siguiente: el resultado no se puede cambiar.</p>');
     re.onclick = async () => {
-      if (!(await confirmar('La partida vuelve a quedar sin resultado.', 'Corregir'))) return;
+      const aviso = posteriores.lista.length ? ' Se borrarán las partidas de la ronda siguiente que aún no se juegan; se crearán de nuevo al terminar.' : '';
+      if (!(await confirmar('La partida vuelve a quedar sin resultado.' + aviso, 'Corregir'))) return;
       p.estado = 'pendiente'; p.ajedrez = null; p.wo = false; p.penales = null; p.desempate = false; p.fin = null;
       for (const x of posteriores.lista) t.partidos.splice(t.partidos.indexOf(x), 1);
-      if (posteriores.lista.length) delete t.llave;
+      // la llave solo se rehace si se corrige la fase de liga; en eliminación se conserva
+      if (p.fase === 'liga' && posteriores.lista.length) delete t.llave;
       guardar(true); render();
     };
   }
@@ -3154,6 +3165,7 @@
         <p class="nota" style="text-align:center;margin:4px 0 10px;word-break:break-all">${esc(enlaceMonitor(t))}</p>
         <div class="fila-btns"><button class="btn naranja" id="monShare">${ICO.compartir} Compartir</button><button class="btn suave" id="monYa">Publicar ahora</button></div>
         <p class="nota" id="pubEstado"></p>
+        <label class="chk"><input type="checkbox" id="cFotos" ${c.fotosMonitor !== false ? 'checked' : ''}><span><b>Mostrar fotos de jugadores</b><small>Cualquiera con el código las ve. Para jugadores menores de edad, ten la autorización de sus acudientes; si no la tienes, desactívalo.</small></span></label>
         ${t.monitor.admin ? '' : '<button class="btn claro ancho" id="monOff" style="margin-top:8px">Dejar de publicar</button>'}` : `
         <p class="nota" style="margin:0 0 10px">Publica el torneo para que jugadores, profesores y familias lo sigan desde su celular con un código: partidos jugada a jugada, calendario, tablas y equipos. Necesita internet en este celular mientras registras los partidos.</p>
         <button class="btn naranja ancho" id="monOn">Publicar este torneo</button>`}
@@ -3200,6 +3212,7 @@
       if ($('#cPro')) c.prorroga = $('#cPro').checked;
       if ($('#cDesc')) c.relojDescendente = $('#cDesc').checked;
       if ($('#cTer')) c.tercerPuesto = $('#cTer').checked;
+      if ($('#cFotos')) c.fotosMonitor = $('#cFotos').checked;
       $sub.textContent = t.nombre; guardar();
     };
     $$('#view input:not(#gKey)').forEach(i => { i.onchange = () => { aplicar(); if (i.id === 'cCla' || i.id === 'cPas' || i.id === 'cGru') render(); }; });
@@ -3254,8 +3267,28 @@
     };
   }
 
+  // Pregunta si el respaldo lleva las claves del monitor. Sin ellas, quien tenga el archivo no
+  // puede editar el torneo publicado; al importarlo se publica con un código nuevo.
+  function preguntarClaves(t) {
+    return new Promise((res) => {
+      let r = null;
+      abrirHoja(`<h3>Claves del monitor</h3><p>Este torneo está publicado en el monitor. Con la clave, cualquiera que tenga el respaldo puede editar el torneo publicado.</p>
+        <p class="nota">Sin la clave, el respaldo guarda todo lo demás. Si lo importas en otro teléfono, el torneo sale en el monitor con un código nuevo.</p>
+        <div class="fila-btns"><button class="btn claro" data-con>Con la clave</button><button class="btn" data-sin>Sin la clave</button></div>`,
+        (p) => {
+          p.querySelector('[data-sin]').onclick = () => { r = false; cerrarHoja(); };
+          p.querySelector('[data-con]').onclick = () => { r = true; cerrarHoja(); };
+        }, () => res(r));
+    });
+  }
+
   async function exportar() {
-    const t = torneo();
+    let t = torneo();
+    if (t.monitor && t.monitor.secreto) {
+      const con = await preguntarClaves(t);
+      if (con === null) return;
+      if (!con) { t = JSON.parse(JSON.stringify(t)); delete t.monitor; delete t.links; }
+    }
     const datos = JSON.stringify({ app: 'pitazo', version: 1, exportado: new Date().toISOString(), torneo: t });
     const nombre = 'pitazo-' + t.nombre.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 40) + '-' + new Date().toISOString().slice(0, 10) + '.json';
     try {
@@ -3297,6 +3330,8 @@
       const existe = db.torneos.find(x => x.id === t.id);
       if (existe && !(await confirmar(`Ya tienes «${existe.nombre}». Se reemplazará por la copia del respaldo.`, 'Reemplazar', true))) return;
       t.config = Object.assign(T.configDefecto(), t.config || {});
+      // un respaldo sin claves no debe borrar el monitor que este teléfono ya administra
+      if (existe && !t.monitor && existe.monitor) { t.monitor = existe.monitor; t.links = existe.links; }
       db.torneos = db.torneos.filter(x => x.id !== t.id).concat([t]);
       db.actual = t.id; guardar(true); ir('inicio');
       toast('Respaldo importado: ' + t.nombre);

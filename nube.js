@@ -46,6 +46,8 @@
           /no publicado/.test(msg) ? 'Primero activa el monitor del torneo.' :
           /foto/.test(msg) ? 'Una foto no es válida o es muy pesada.' :
           /limite de links/.test(msg) ? 'Hay demasiados links activos en este torneo.' :
+          /demasiados intentos/.test(msg) ? 'Demasiados intentos seguidos desde esta conexión. Espera un rato y vuelve a intentar.' :
+          /limite de espacio/.test(msg) ? 'El servidor de Pitazo está lleno por ahora. Avísale al creador de la app.' :
           /limite/.test(msg) ? 'El servidor llegó a su límite.' :
           'El servidor respondió con error ' + r.status + (msg ? ': ' + msg.slice(0, 120) : ''));
         err.status = r.status;
@@ -83,6 +85,8 @@
     // Noticias deportivas de medios (local, regional, nacional o mundial).
     noticias: (ambito, limite) => rpc('pitazo_noticias', { p_ambito: ambito || null, p_limite: limite || 30 }, 20000),
     ver: (codigo, version, conEscudos) => rpc('pitazo_ver', { p_codigo: codigo, p_version: version || 0, p_escudos: conEscudos !== false }, 20000),
+    // Igual que ver, pero solo trae completos los equipos y partidos cuya huella cambió.
+    verCambios: (codigo, version, conEscudos, huellas) => rpc('pitazo_ver_cambios', { p_codigo: codigo, p_version: version || 0, p_escudos: !!conEscudos, p_huellas: huellas || {} }, 20000),
     borrar: (codigo, secreto) => rpc('pitazo_borrar', { p_codigo: codigo, p_secreto: secreto }),
     // Links para árbitros y delegados
     linkCrear: (codigo, secreto, tipo, partidos, equipo, horas, nombre) => rpc('pitazo_link_crear', {

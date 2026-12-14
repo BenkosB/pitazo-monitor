@@ -79,9 +79,11 @@
       <div class="seccion">Jugadores <span class="cuenta ${n > st.max ? 'mal' : ''}">${n}/${st.max}</span></div>
       <div class="tarjeta"><div id="lista">${st.jugadores.map(fila).join('')}</div>
         <button class="btn suave ancho" id="mas" style="margin-top:10px">+ Agregar jugador</button></div>
+      ${st.jugadores.some(j => j.foto) ? `<div class="tarjeta"><label style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" id="autoriza" ${st.autoriza ? 'checked' : ''} style="width:22px;height:22px;flex:none;margin-top:2px">
+        <span>Autorizo usar las fotos en este torneo. Si algún jugador es menor de 18 años, soy su padre, madre o acudiente, o tengo la autorización de ellos.</span></label></div>` : ''}
       <div class="tarjeta"><label class="campo">Tu nombre (delegado)<input id="deleg" maxlength="60" value="${esc(st.delegado)}" placeholder="Para que el organizador sepa quién envió"></label></div>
       <button class="btn verde ancho" id="enviar" style="min-height:56px;font-size:18px">Enviar inscripción</button>
-      <p class="nota">Las fotos solo se usan en este torneo. El organizador revisa la lista antes de aplicarla.</p>`;
+      <p class="nota">Las fotos solo se usan en este torneo y se ven en el monitor, salvo que el organizador las desactive. El organizador revisa la lista antes de aplicarla.</p>`;
     enlazar();
   }
 
@@ -105,6 +107,7 @@
       const ins = $$('.nomj'); if (ins.length) ins[ins.length - 1].focus();
     };
     $('#deleg').oninput = (ev) => { st.delegado = ev.target.value; guardarBorrador(); };
+    if ($('#autoriza')) $('#autoriza').onchange = (ev) => { st.autoriza = ev.target.checked; };
     $('#enviar').onclick = enviar;
   }
 
@@ -131,9 +134,13 @@
     const rep = nums.filter((n, i) => nums.indexOf(n) !== i);
     if (rep.length && !confirm('El número ' + rep[0] + ' está repetido. ¿Enviar así?')) return;
     if (lista.length > st.max && !confirm(`Son ${lista.length} jugadores y el torneo admite ${st.max}. ¿Enviar así?`)) return;
+    const conFoto = lista.some(j => j.foto);
+    if (conFoto && !st.autoriza) { toast('Para enviar fotos, marca la casilla de autorización o quita las fotos.', 6000); return; }
     const jugadores = lista.map(j => ({ id: j.id, numero: j.numero, nombre: titulo(j.nombre.trim()).slice(0, 60), arquero: !!j.arquero }));
     const fotos = {};
     for (const j of lista) if (j.foto && j.fotoNueva) fotos[j.id] = j.foto;
+    // la autorización se guarda con la inscripción para que el organizador la vea
+    if (conFoto) jugadores.forEach(j => { if (lista.find(x => x.id === j.id).foto) j.autorizaFoto = true; });
     const b = $('#enviar'); b.disabled = true; b.textContent = 'Enviando…';
     try {
       await N.inscribir(token, jugadores, fotos, (st.delegado || '').trim());

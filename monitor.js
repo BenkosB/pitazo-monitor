@@ -6,7 +6,7 @@
   const T = window.Torneo, ES = window.Escudos, Nube = window.Nube, V = window.Vistas, DP = window.Deportes, TJ = window.Tarjeta, Envivo = window.Envivo, QR = window.qrcode;
   const Cap = window.Capacitor;
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
-  const VERSION = '2.6.0';
+  const VERSION = '2.7.0';
   const AppP = nativo && Cap.Plugins ? Cap.Plugins.App : null;
   const Share = nativo && Cap.Plugins ? Cap.Plugins.Share : null;
   const FS = nativo && Cap.Plugins ? Cap.Plugins.Filesystem : null;
@@ -163,10 +163,35 @@
     return a ? { url: a.url, plataforma: a.plataforma } : null;
   }
 
+  // Equipos y partidos ya recibidos, con su huella, para pedir al servidor solo lo que cambió.
+  let piezas = {}, sinCambiosRPC = false;
+  function huellas() { const h = {}; for (const id in piezas) h[id] = piezas[id].h; return h; }
+  // Arma los datos completos: lo que llega como {igual: true} se toma de lo que ya teníamos.
+  function reconstruir(d) {
+    const nuevas = {};
+    for (const k of ['equipos', 'partidos']) {
+      if (!Array.isArray(d[k])) continue;
+      for (let i = 0; i < d[k].length; i++) {
+        const x = d[k][i];
+        if (!x || typeof x.id !== 'string') continue;
+        if (x.igual) {
+          if (!piezas[x.id]) return false; // falta una pieza: hay que pedir todo
+          d[k][i] = JSON.parse(piezas[x.id].e); nuevas[x.id] = piezas[x.id];
+        } else {
+          const h = x.h; delete x.h;
+          if (typeof h === 'string') nuevas[x.id] = { h: h, e: JSON.stringify(x) };
+        }
+      }
+    }
+    piezas = nuevas;
+    return true;
+  }
+
   function aplicar(r) {
     if (!r || !r.existe) return false;
     ref = { actualizado: Date.parse(r.actualizado), ahora: Date.parse(r.ahora), local: Date.now() };
     if (r.sin_cambios) return true;
+    if (r.datos && !reconstruir(r.datos)) return false;
     t = limpiar(r.datos);
     if (r.escudos) { escudos = r.escudos; firmaLocal = t.firmaEscudos || null; }
     version = r.version;
@@ -177,14 +202,16 @@
     clearTimeout(tPoll);
     if (!codigo) return;
     try {
-      const r = await Nube.ver(codigo, primera ? 0 : version, primera || needEscudos());
+      if (primera) piezas = {};
+      const r = await pedir(primera ? 0 : version, primera || needEscudos());
       if (!r.existe) {
         if (primera) { error = 'No existe un torneo con el código ' + codigo + '.'; olvidar(codigo); codigo = null; t = null; render(); toast(error); return; }
         error = 'El organizador dejó de publicar este torneo.';
       } else {
         const cambio = !r.sin_cambios;
-        aplicar(r); error = ''; ultimoOk = Date.now();
-        if (needEscudos()) aplicar(await Nube.ver(codigo, 0, true)); // cambiaron las fotos de escudo
+        if (!aplicar(r)) { piezas = {}; aplicar(await pedir(0, true)); } // faltaba una pieza
+        error = ''; ultimoOk = Date.now();
+        if (needEscudos()) aplicar(await pedir(0, true)); // cambiaron las fotos de escudo
         if (primera) recordar(codigo, t.nombre);
         contarVista();
         if (cambio || primera) render();
@@ -196,6 +223,18 @@
     pintarEstado();
     programar();
   }
+  // Pide el torneo por cambios; si el servidor aún no tiene esa función, usa la consulta de siempre.
+  async function pedir(ver, conEscudos) {
+    if (!sinCambiosRPC && Nube.verCambios) {
+      try { return await Nube.verCambios(codigo, ver, conEscudos, huellas()); } catch (e) {
+        if (e.status !== 404) throw e;
+        sinCambiosRPC = true;
+      }
+    }
+    piezas = {};
+    return Nube.ver(codigo, ver, conEscudos);
+  }
+
   // Conteo anónimo: solo un identificador al azar de este dispositivo, sin datos personales.
   let ultimaVista = { codigo: null, hora: 0 };
   function contarVista() {
@@ -212,7 +251,7 @@
     clearTimeout(tPoll);
     if (!codigo || document.hidden) return;
     const vivo = t && t.partidos.some(p => p.estado === 'envivo');
-    tPoll = setTimeout(() => consultar(false), vivo ? 4000 : 20000);
+    tPoll = setTimeout(() => consultar(false), vivo ? 5000 : 30000);
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && codigo) consultar(false); else clearTimeout(tPoll); });
   window.addEventListener('online', () => { if (codigo) consultar(false); });
