@@ -95,6 +95,7 @@
     const ids = (orden || t.equipos.map(e => e.id)).slice();
     t.partidos = []; delete t.llave;
     if (ids.length < 2) return 'Necesitas al menos 2 equipos.';
+    if (cfg.formato === 'suizo') { t.byes = []; return generarRondaSuiza(t); }
     if (cfg.formato === 'eliminacion') {
       crearLlave(t, ids);
       return null;
@@ -122,6 +123,7 @@
     if (Array.isArray(p.setsManual) && p.setsManual.length) {
       return p.setsManual.map(s => ({ l: s[0], v: s[1], ganador: s[0] > s[1] ? p.local : s[1] > s[0] ? p.visita : null }));
     }
+    if (cfg.marcaSets === 'juegos') return padel(p, cfg).sets;
     const sp = cfg.setsParaGanar || 2;
     const out = [];
     let cur = { l: 0, v: 0, ganador: null };
@@ -132,7 +134,8 @@
       if (e.equipo === p.local) cur.l++; else cur.v++;
       const decisivo = gl === sp - 1 && gv === sp - 1;
       const meta = decisivo ? (cfg.puntosDecisivo || 15) : (cfg.puntosSet || 25);
-      if (Math.max(cur.l, cur.v) >= meta && Math.abs(cur.l - cur.v) >= 2) {
+      const tope = cfg.tope > 0 ? cfg.tope : 0;
+      if ((Math.max(cur.l, cur.v) >= meta && Math.abs(cur.l - cur.v) >= 2) || (tope && Math.max(cur.l, cur.v) >= tope)) {
         cur.ganador = cur.l > cur.v ? p.local : p.visita;
         if (cur.ganador === p.local) gl++; else gv++;
         out.push(cur);
@@ -143,6 +146,61 @@
     return out;
   }
 
+  // Pádel: juegos 15-30-40 (punto de oro o ventaja), sets a N juegos con muerte súbita a 7 en N-N
+  // y, si se pide, tercer set como súper tie-break a 10.
+  // Devuelve { sets: [{ l, v, ganador, tb, stb }], juego: { l, v }, tiebreak, superTB, terminado }.
+  function padel(p, cfg) {
+    const sp = cfg.setsParaGanar || 2, js = cfg.juegosSet || 6;
+    const sets = [];
+    let gl = 0, gv = 0, jl = 0, jv = 0, pl = 0, pv = 0, tb = false, stb = false;
+    const cierraSet = (ganaL, extra) => {
+      sets.push(Object.assign({ l: jl, v: jv, ganador: ganaL ? p.local : p.visita }, extra || {}));
+      if (ganaL) gl++; else gv++;
+      jl = 0; jv = 0; pl = 0; pv = 0; tb = false;
+      stb = !!cfg.superTiebreak && gl === sp - 1 && gv === sp - 1;
+    };
+    for (const e of p.eventos) {
+      if (e.tipo !== 'punto') continue;
+      if (gl >= sp || gv >= sp) break;
+      const L = e.equipo === p.local;
+      if (L) pl++; else pv++;
+      if (stb || tb) {
+        const meta = stb ? 10 : 7;
+        if (Math.max(pl, pv) >= meta && Math.abs(pl - pv) >= 2) {
+          const ganaL = pl > pv;
+          if (stb) { jl = pl; jv = pv; cierraSet(ganaL, { stb: true }); }
+          else { const marca = [pl, pv]; if (ganaL) jl++; else jv++; cierraSet(ganaL, { tb: marca }); }
+        }
+        continue;
+      }
+      const w = L ? pl : pv, o = L ? pv : pl;
+      const gana = w >= 4 && (w - o >= 2 || (cfg.puntoOro !== false && o >= 3));
+      if (!gana) continue;
+      if (L) jl++; else jv++;
+      pl = 0; pv = 0;
+      const a = L ? jl : jv, b = L ? jv : jl;
+      if ((a >= js && a - b >= 2) || a > js) cierraSet(L);
+      else if (jl === js && jv === js) tb = true;
+    }
+    const terminado = gl >= sp || gv >= sp;
+    if (!terminado && (jl || jv || pl || pv || !sets.length)) sets.push({ l: stb ? pl : jl, v: stb ? pv : jv, ganador: null, stb: stb || undefined });
+    return { sets, juego: { l: pl, v: pv }, tiebreak: tb, superTB: stb, terminado };
+  }
+  // Texto del juego de pádel en curso: 0, 15, 30, 40, AD.
+  function puntoPadel(n, o, oro) {
+    if (n >= 3 && o >= 3) return oro ? '40' : n > o ? 'AD' : '40';
+    return ['0', '15', '30', '40'][Math.min(n, 3)];
+  }
+
+  // Ajedrez: resultado guardado en p.ajedrez ('1-0', 'tablas', '0-1').
+  function puntosAjedrez(p) {
+    const r = p.ajedrez;
+    if (r === '1-0') return [1, 0];
+    if (r === '0-1') return [0, 1];
+    if (r === 'tablas') return [0.5, 0.5];
+    return [0, 0];
+  }
+
   // Marcador principal: goles, puntos o sets ganados.
   function marcador(p, t) {
     const m = {}; m[p.local] = 0; m[p.visita] = 0;
@@ -151,18 +209,30 @@
       for (const s of setsDe(p, t ? t.config : null)) if (s.ganador) m[s.ganador]++;
       return m;
     }
+    if (fam === 'ajedrez' || p.ajedrez) { const r = puntosAjedrez(p); m[p.local] = r[0]; m[p.visita] = r[1]; return m; }
     for (const e of p.eventos) {
       if (e.tipo === 'gol') m[e.equipo]++;
       else if (e.tipo === 'autogol') m[otro(p, e.equipo)]++;
-      else if (e.tipo === 'canasta') m[e.equipo] += (e.valor || 0);
+      else if (e.tipo === 'canasta' || e.tipo === 'tejo') m[e.equipo] += (e.valor || 0);
     }
     return m;
+  }
+
+  // Figuras de tejo de un equipo en una lista de partidos.
+  const FIGURAS = { 1: 'mano', 3: 'mecha', 6: 'embocinada', 9: 'monona' };
+  function figurasTejo(eq, partidos) {
+    const f = { mano: 0, mecha: 0, embocinada: 0, monona: 0 };
+    for (const p of partidos) for (const e of p.eventos) if (e.tipo === 'tejo' && e.equipo === eq && FIGURAS[e.valor]) f[FIGURAS[e.valor]]++;
+    return f;
   }
 
   // Puntos totales de voleibol (para la relación de puntos).
   function puntosVoley(p, t) {
     const r = {}; r[p.local] = 0; r[p.visita] = 0;
-    for (const s of setsDe(p, t.config)) { r[p.local] += s.l; r[p.visita] += s.v; }
+    for (const s of setsDe(p, t.config)) {
+      if (s.stb) { if (s.ganador) r[s.ganador]++; continue; } // el súper tie-break cuenta como 1 juego
+      r[p.local] += s.l; r[p.visita] += s.v;
+    }
     return r;
   }
 
@@ -232,7 +302,7 @@
   }
 
   function filaVacia(eq) {
-    return { eq: eq, pj: 0, pg: 0, pe: 0, pp: 0, gf: 0, gc: 0, dg: 0, pts: 0, fp: 0, fa: 0, am: 0, ro: 0, sg: 0, sp: 0, forma: [] };
+    return { eq: eq, pj: 0, pg: 0, pe: 0, pp: 0, gf: 0, gc: 0, dg: 0, pts: 0, fp: 0, fa: 0, am: 0, ro: 0, sg: 0, sp: 0, forma: [], bye: 0 };
   }
 
   function sumar(t, filas, p) {
@@ -256,6 +326,13 @@
     }
     const ga = m[p.local], gb = m[p.visita];
     a.gf += ga; a.gc += gb; b.gf += gb; b.gc += ga;
+    if (fam === 'ajedrez') {
+      a.pts += ga; b.pts += gb;
+      if (ga > gb) { a.pg++; b.pp++; a.forma.push('G'); b.forma.push('P'); }
+      else if (gb > ga) { b.pg++; a.pp++; b.forma.push('G'); a.forma.push('P'); }
+      else { a.pe++; b.pe++; a.forma.push('E'); b.forma.push('E'); }
+      return;
+    }
     if (ga > gb) { a.pg++; b.pp++; a.pts += pts.g; b.pts += pts.p; a.forma.push('G'); b.forma.push('P'); }
     else if (ga < gb) { b.pg++; a.pp++; b.pts += pts.g; a.pts += pts.p; b.forma.push('G'); a.forma.push('P'); }
     else { a.pe++; b.pe++; a.pts += pts.e; b.pts += pts.e; a.forma.push('E'); b.forma.push('E'); }
@@ -266,8 +343,47 @@
   // Baloncesto: puntos, resultado entre ellos, diferencia, puntos a favor, juego limpio.
   // Voleibol: partidos ganados, puntos, relación de sets, relación de puntos, resultado entre ellos, juego limpio.
   // Juego limpio: menos puntos por tarjetas (amarilla 1, roja 3) y, si siguen iguales, menos faltas acumuladas.
+  // Ajedrez: puntos (byes incluidos), Buchholz menos el peor rival, Buchholz, Sonneborn-Berger y victorias.
+  function tablaAjedrez(t) {
+    const filas = {};
+    for (const e of t.equipos) filas[e.id] = filaVacia(e.id);
+    const jugados = t.partidos.filter(p => p.estado === 'finalizado' && p.ajedrez);
+    for (const p of jugados) sumar(t, filas, p);
+    for (const b of t.byes || []) if (filas[b.equipo]) { filas[b.equipo].pts += 1; filas[b.equipo].bye++; filas[b.equipo].forma.push('G'); }
+    const pts = (id) => filas[id] ? filas[id].pts : 0;
+    for (const id in filas) {
+      const rivales = [], sb = [];
+      for (const p of jugados) {
+        if (p.local !== id && p.visita !== id) continue;
+        const r = otro(p, id), mio = marcador(p, t)[id];
+        rivales.push(pts(r)); sb.push(mio * pts(r));
+      }
+      // Ronda libre: rival virtual con los puntos propios (simplificación de la norma FIDE).
+      for (let k = 0; k < filas[id].bye; k++) rivales.push(pts(id));
+      const bh = rivales.reduce((a, x) => a + x, 0);
+      filas[id].bh = bh;
+      filas[id].bh1 = rivales.length > 1 ? bh - Math.min.apply(null, rivales) : bh;
+      filas[id].sb = sb.reduce((a, x) => a + x, 0);
+      filas[id].dg = filas[id].gf - filas[id].gc;
+      filas[id].forma = filas[id].forma.slice(-5);
+    }
+    const nombre = {}; for (const e of t.equipos) nombre[e.id] = e.nombre || '';
+    const orden = t.equipos.map(e => e.id);
+    const lista = Object.values(filas).sort((x, y) => (y.pts - x.pts) || (y.bh1 - x.bh1) || (y.bh - x.bh) || (y.sb - x.sb) || (y.pg - x.pg) ||
+      ((t.config.formato === 'suizo') ? orden.indexOf(x.eq) - orden.indexOf(y.eq) : nombre[x.eq].localeCompare(nombre[y.eq], 'es')));
+    lista.forEach((f, k) => { f.pos = k + 1; });
+    return lista;
+  }
+
+  // Tejo: puntos, más figuras (moñonas, embocinadas, mechas), más puntos a favor, menos en contra y diferencia.
+  function ordenTejo(x, y) {
+    return (y.pts - x.pts) || (y.fig.monona - x.fig.monona) || (y.fig.embocinada - x.fig.embocinada) || (y.fig.mecha - x.fig.mecha) ||
+      (y.gf - x.gf) || (x.gc - y.gc) || (y.dg - x.dg);
+  }
+
   function tabla(t, grupo) {
     const fam = D.familia(t);
+    if (fam === 'ajedrez') return tablaAjedrez(t);
     const filas = {};
     for (const e of t.equipos) if (!grupo || e.grupo === grupo) filas[e.id] = filaVacia(e.id);
     const jugados = partidosLiga(t, grupo).filter(p => p.estado === 'finalizado').sort((x, y) => (x.fin || 0) - (y.fin || 0));
@@ -275,12 +391,13 @@
     for (const id in filas) {
       filas[id].dg = filas[id].gf - filas[id].gc;
       Object.assign(filas[id], juegoLimpio(id, jugados));
+      if (fam === 'tejo') filas[id].fig = figurasTejo(id, jugados);
       filas[id].forma = filas[id].forma.slice(-5);
     }
     const nombre = {};
     for (const e of t.equipos) nombre[e.id] = e.nombre || '';
     const razon = (a, b) => b === 0 ? (a > 0 ? Infinity : 0) : a / b;
-    const base = fam === 'voleibol'
+    const base = fam === 'tejo' ? ordenTejo : fam === 'voleibol'
       ? (x, y) => (y.pg - x.pg) || (y.pts - x.pts) || (razon(y.sg, y.sp) - razon(x.sg, x.sp)) || (razon(y.gf, y.gc) - razon(x.gf, x.gc))
       : fam === 'baloncesto'
         ? (x, y) => (y.pts - x.pts)
@@ -327,7 +444,7 @@
       if (!s[jid]) {
         s[jid] = { id: jid, eq: eq, goles: 0, penales: 0, dobles: 0, autogoles: 0, asistencias: 0,
           amarillas: 0, rojas: 0, faltas: 0, mvp: 0, pjArquero: 0, recibidos: 0, invictas: 0,
-          puntos: 0, v1: 0, v2: 0, v3: 0 };
+          puntos: 0, v1: 0, v2: 0, v3: 0, mano: 0, mecha: 0, embocinada: 0, monona: 0 };
       }
       return s[jid];
     };
@@ -348,6 +465,10 @@
           else if (e.tipo === 'amarilla') f.amarillas++;
           else if (e.tipo === 'roja') f.rojas++;
           else if (e.tipo === 'falta') f.faltas++;
+          else if (e.tipo === 'tejo') {
+            f.puntos += e.valor || 0;
+            const fg = FIGURAS[e.valor]; if (fg) f[fg] = (f[fg] || 0) + 1;
+          }
         }
         if (e.tipo === 'gol' && e.asistencia) fila(e.asistencia, e.equipo).asistencias++;
         if (fam === 'goles' && (e.tipo === 'gol' || e.tipo === 'autogol')) {
@@ -548,7 +669,7 @@
 
   function puedeArmarFaseFinal(t) {
     const cfg = t.config;
-    if (cfg.formato === 'eliminacion') return false;
+    if (cfg.formato === 'eliminacion' || cfg.formato === 'suizo') return false;
     if (cfg.formato !== 'grupos' && (cfg.clasifican || 0) < 2) return false;
     return ligaTerminada(t) && !t.llave && !t.partidos.some(p => esEliminatoria(p)) && clasificados(t).length >= 2;
   }
@@ -616,7 +737,99 @@
 
   function campeon(t) {
     const f = t.partidos.find(p => p.fase === 'final');
-    return f ? ganador(f, t) : null;
+    if (f) return ganador(f, t);
+    // Sin fase final: el líder cuando se jugó todo (suizo completo o liga sin clasificados).
+    const cfg = t.config;
+    if (cfg.formato === 'suizo') {
+      if (rondaSuiza(t) < (cfg.rondas || 5) || !ligaTerminada(t)) return null;
+    } else if (cfg.formato !== 'liga' || (cfg.clasifican || 0) >= 2 || !ligaTerminada(t)) return null;
+    const tb = tabla(t);
+    return tb.length ? tb[0].eq : null;
+  }
+
+  // ---------- Sistema suizo ----------
+  // Número de rondas ya creadas.
+  function rondaSuiza(t) {
+    return t.partidos.filter(p => p.fase === 'liga').reduce((m, p) => Math.max(m, p.jornada || 0), 0) || (t.byes || []).reduce((m, b) => Math.max(m, b.ronda), 0);
+  }
+
+  // ¿Se puede crear la siguiente ronda? Devuelve null o el motivo.
+  function motivoSinRonda(t) {
+    const r = rondaSuiza(t);
+    if (t.equipos.length < 2) return 'Necesitas al menos 2 jugadores.';
+    if (r >= (t.config.rondas || 5)) return 'Ya se jugaron todas las rondas.';
+    if (t.partidos.some(p => p.fase === 'liga' && p.estado !== 'finalizado')) return 'Termina primero los partidos de la ronda ' + r + '.';
+    return null;
+  }
+
+  // Empareja la siguiente ronda: puntaje parecido, sin repetir rival, colores alternados y
+  // una ronda libre (1 punto) para el último que no la haya tenido.
+  function generarRondaSuiza(t) {
+    const motivo = motivoSinRonda(t);
+    if (motivo) return motivo;
+    const r = rondaSuiza(t) + 1;
+    const orden = t.equipos.map(e => e.id);
+    const tb = tablaAjedrez(t);
+    const pts = {}; tb.forEach(f => { pts[f.eq] = f.pts; });
+    const jugados = t.partidos.filter(p => p.fase === 'liga');
+    const vs = {}, blancas = {}, ultimo = {};
+    for (const id of orden) { vs[id] = new Set(); blancas[id] = 0; ultimo[id] = null; }
+    for (const p of jugados.slice().sort((a, b) => a.jornada - b.jornada)) {
+      if (!vs[p.local] || !vs[p.visita]) continue;
+      vs[p.local].add(p.visita); vs[p.visita].add(p.local);
+      blancas[p.local]++; ultimo[p.local] = 'B'; ultimo[p.visita] = 'N';
+    }
+    // Orden de emparejamiento: puntos y luego el orden inicial (ranking o inscripción).
+    let lista = orden.slice().sort((a, b) => (pts[b] - pts[a]) || (orden.indexOf(a) - orden.indexOf(b)));
+    let libre = null;
+    if (lista.length % 2 === 1) {
+      const conBye = new Set((t.byes || []).map(b => b.equipo));
+      for (let k = lista.length - 1; k >= 0; k--) if (!conBye.has(lista[k])) { libre = lista[k]; break; }
+      if (!libre) libre = lista[lista.length - 1];
+      lista = lista.filter(id => id !== libre);
+    }
+    // Búsqueda con retroceso: el primero libre juega con el rival más cercano en la mitad opuesta de su grupo de puntaje.
+    const pares = [];
+    const usado = new Set();
+    let pasos = 0;
+    const permitirRevancha = { v: false };
+    function preferencia(a, libres) {
+      const grupo = libres.filter(b => pts[b] === pts[a]);
+      const mitad = Math.floor((grupo.length + 1) / 2);
+      const objetivo = grupo.slice(mitad - 1).concat(grupo.slice(0, mitad - 1));
+      const resto = libres.filter(b => pts[b] !== pts[a]).sort((x, y) => Math.abs(pts[x] - pts[a]) - Math.abs(pts[y] - pts[a]));
+      return objetivo.concat(resto);
+    }
+    function buscar() {
+      if (++pasos > 20000) return false;
+      const a = lista.find(id => !usado.has(id));
+      if (!a) return true;
+      usado.add(a);
+      const libres = lista.filter(id => !usado.has(id));
+      for (const b of preferencia(a, libres)) {
+        if (!permitirRevancha.v && vs[a].has(b)) continue;
+        usado.add(b); pares.push([a, b]);
+        if (buscar()) return true;
+        pares.pop(); usado.delete(b);
+      }
+      usado.delete(a);
+      return false;
+    }
+    if (!buscar()) { pares.length = 0; usado.clear(); pasos = 0; permitirRevancha.v = true; buscar(); }
+    // Colores: blancas para quien las ha tenido menos; si empatan, alterna respecto a su último color.
+    let mesa = 0;
+    for (const [a, b] of pares) {
+      let local = a, visita = b;
+      if (blancas[a] > blancas[b]) { local = b; visita = a; }
+      else if (blancas[a] === blancas[b]) {
+        if (ultimo[a] === 'B' && ultimo[b] !== 'B') { local = b; visita = a; }
+        else if (ultimo[a] === null && ultimo[b] === null && (mesa % 2 === 1)) { local = b; visita = a; }
+      }
+      mesa++;
+      const np = nuevoPartido('liga', r, local, visita); np.suizo = true; t.partidos.push(np);
+    }
+    if (libre) { t.byes = (t.byes || []).concat([{ ronda: r, equipo: libre }]); }
+    return null;
   }
 
   // Expulsiones activas en fútbol sala: el equipo juega con uno menos durante N minutos,
@@ -644,7 +857,8 @@
     tiemposMuertos, tmBaloncesto, ganador, perdedor, tabla, estadisticasJugadores, estadisticasEquipos, arqueroEnCancha,
     arquerosDelPartido, suspensiones, suspendidosPara, ligaTerminada, clasificados, avanzarFase, campeon,
     puedeArmarFaseFinal, armarFaseFinal, limpiarFaseFinal, arqueroPorDefecto, crearLlave, ordenSiembra,
-    esEliminatoria, inferioridades, buscarJugador
+    esEliminatoria, inferioridades, buscarJugador, padel, puntoPadel, puntosAjedrez, figurasTejo, FIGURAS,
+    rondaSuiza, motivoSinRonda, generarRondaSuiza
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.Torneo = api;

@@ -1,5 +1,8 @@
 /* Pitazo — catálogo de deportes y sus reglas por defecto (todas ajustables por torneo).
-   Familias: «goles» (fútbol, fútbol sala, microfútbol), «baloncesto» (5x5 y 3x3) y «voleibol». */
+   Familias: «goles» (fútbol, fútbol sala, microfútbol), «baloncesto» (5x5 y 3x3),
+   «voleibol» (todo lo que se juega por sets: voleibol, tenis de mesa, bádminton y pádel),
+   «tejo» (tejo y minitejo) y «ajedrez».
+   Participantes: «equipo» (con plantilla), «pareja» (2 jugadores) o «jugador» (individual). */
 (function (global) {
   'use strict';
 
@@ -11,6 +14,8 @@
     grupos: 2,                // grupos: cuántos grupos
     pasanPorGrupo: 2,         // grupos: cuántos pasan de cada grupo
     tercerPuesto: true,
+    rondas: 5,                // suizo: número de rondas
+    participante: 'equipo',   // equipo | pareja | jugador
     amarillasSuspension: 3,   // cada N amarillas acumuladas = 1 fecha
     fechasRoja: 1
   };
@@ -83,6 +88,60 @@
       },
       reglas: 'Reglas FIBA 3x3: 10 min o gana el primero que llegue a 21; canasta de 1 y de 2 puntos (fuera del arco); faltas de equipo 7.ª a 9.ª, 2 tiros libres, y desde la 10.ª, 2 tiros libres y posesión; si hay empate, gana el primero que anote 2 puntos en la prórroga.'
     },
+    tenismesa: {
+      nombre: 'Tenis de mesa', corto: 'Tenis de mesa', familia: 'voleibol', icono: 'raqueta',
+      modalidades: ['jugador', 'pareja'],
+      config: {
+        setsParaGanar: 3, puntosSet: 11, puntosDecisivo: 11, tope: 0, tmPorSet: 0, participante: 'jugador',
+        puntos: { g: 2, e: 0, p: 1, g5: 2, p5: 1 }, maxJugadores: 2, amarillasSuspension: 0
+      },
+      reglas: 'Reglas ITTF: cada juego (set) lo gana quien llegue primero a 11 puntos con 2 de diferencia; el partido, al mejor de 5 juegos (se puede cambiar a 3 o 7). Clasificación: 2 puntos por ganar y 1 por perder.'
+    },
+    badminton: {
+      nombre: 'Bádminton', corto: 'Bádminton', familia: 'voleibol', icono: 'raqueta',
+      modalidades: ['jugador', 'pareja'],
+      config: {
+        setsParaGanar: 2, puntosSet: 21, puntosDecisivo: 21, tope: 30, tmPorSet: 0, participante: 'jugador',
+        puntos: { g: 2, e: 0, p: 1, g5: 2, p5: 1 }, maxJugadores: 2, amarillasSuspension: 0
+      },
+      reglas: 'Reglas BWF: al mejor de 3 juegos a 21 puntos; desde 20-20 se gana por 2 de diferencia y en 29-29 el punto 30 decide. Clasificación: 2 puntos por ganar y 1 por perder.'
+    },
+    padel: {
+      nombre: 'Pádel', corto: 'Pádel', familia: 'voleibol', icono: 'raqueta', marcaSets: 'juegos',
+      modalidades: ['pareja'],
+      config: {
+        setsParaGanar: 2, juegosSet: 6, puntoOro: true, superTiebreak: false, tmPorSet: 0, participante: 'pareja', marcaSets: 'juegos',
+        puntos: { g: 2, e: 0, p: 1, g5: 2, p5: 1 }, maxJugadores: 2, amarillasSuspension: 0
+      },
+      reglas: 'Reglas FIP: juegos a 15-30-40 con punto de oro en 40-40 (se puede cambiar a ventaja); set a 6 juegos con 2 de diferencia y muerte súbita a 7 en 6-6; al mejor de 3 sets (opcional: tercer set como súper tie-break a 10). Clasificación: 2 puntos por ganar y 1 por perder.'
+    },
+    tejo: {
+      nombre: 'Tejo', corto: 'Tejo', familia: 'tejo', icono: 'tejo',
+      modalidades: ['equipo', 'pareja', 'jugador'],
+      config: {
+        puntosMeta: 27, minutosTiempo: 40, periodos: 1, relojDescendente: true, participante: 'equipo',
+        puntos: { g: 2, e: 0, p: 1 }, maxJugadores: 6, amarillasSuspension: 0
+      },
+      reglas: 'Reglamentos de Fedetejo y Mindeporte: mano 1 punto, mecha 3, embocinada 6 y moñona 9; el partido es a 27 puntos o 40 minutos, lo que ocurra primero. Clasificación: 2 puntos por ganar y 1 por perder; desempate por más figuras (moñonas, embocinadas, mechas), más puntos a favor, menos en contra y diferencia. Si al cumplirse el tiempo van empatados, la app espera la siguiente anotación (ajústalo a tu reglamento).'
+    },
+    minitejo: {
+      nombre: 'Minitejo', corto: 'Minitejo', familia: 'tejo', icono: 'tejo',
+      modalidades: ['equipo', 'pareja', 'jugador'],
+      config: {
+        puntosMeta: 27, minutosTiempo: 40, periodos: 1, relojDescendente: true, participante: 'equipo',
+        puntos: { g: 2, e: 0, p: 1 }, maxJugadores: 6, amarillasSuspension: 0
+      },
+      reglas: 'Mismo puntaje del tejo (mano 1, mecha 3, embocinada 6, moñona 9) en cancha corta. La app deja la partida a 27 puntos o 40 minutos y, en la tabla, 2 puntos por ganar y 1 por perder, como en los reglamentos de minitejo de los Juegos Comunales; ajústalo a tu torneo.', tipico: true
+    },
+    ajedrez: {
+      nombre: 'Ajedrez', corto: 'Ajedrez', familia: 'ajedrez', icono: 'ajedrez',
+      modalidades: ['jugador'],
+      config: {
+        formato: 'suizo', rondas: 5, clasifican: 0, participante: 'jugador',
+        puntos: { g: 1, e: 0.5, p: 0 }, maxJugadores: 1, amarillasSuspension: 0, tercerPuesto: false
+      },
+      reglas: 'Normas FIDE: victoria 1 punto, tablas ½ y derrota 0; si alguien queda sin rival en la ronda recibe 1 punto (bye). Sistema suizo: en cada ronda se enfrentan jugadores con puntaje parecido, sin repetir rival y alternando colores. Desempate: Buchholz menos el peor rival, Buchholz total, Sonneborn-Berger y número de victorias.'
+    },
     voleibol: {
       nombre: 'Voleibol', corto: 'Voleibol', familia: 'voleibol',
       config: {
@@ -93,7 +152,14 @@
     }
   };
 
-  const ORDEN = ['futbol11', 'futbol8', 'futbol7', 'futbol6', 'futbol5', 'futsal', 'microfutbol', 'baloncesto', 'basket3x3', 'voleibol'];
+  const ORDEN = ['futbol11', 'futbol8', 'futbol7', 'futbol6', 'futbol5', 'futsal', 'microfutbol', 'baloncesto', 'basket3x3', 'voleibol', 'tenismesa', 'badminton', 'padel', 'tejo', 'minitejo', 'ajedrez'];
+  // Grupos para escoger el deporte al crear un torneo.
+  const GRUPOS = [
+    ['Fútbol', ['futbol11', 'futbol8', 'futbol7', 'futbol6', 'futbol5']],
+    ['Bajo techo', ['futsal', 'microfutbol', 'baloncesto', 'basket3x3', 'voleibol']],
+    ['Raqueta', ['tenismesa', 'badminton', 'padel']],
+    ['Tradicionales y mesa', ['tejo', 'minitejo', 'ajedrez']]
+  ];
 
   // Campos ajustables en Ajustes, por familia: [clave, etiqueta, mín, máx].
   const CAMPOS = {
@@ -104,8 +170,27 @@
       ['bonusFaltas', 'Tiros libres desde la falta de equipo n.º', 0, 15], ['faltasPersonales', 'Faltas personales para salir (0 = sin límite)', 0, 10],
       ['limitePuntos', 'Gana quien llegue a (0 = sin límite)', 0, 50], ['maxJugadores', 'Jugadores por plantilla', 3, 20]],
     voleibol: [['setsParaGanar', 'Sets para ganar (2 = al mejor de 3, 3 = al mejor de 5)', 1, 3], ['puntosSet', 'Puntos por set', 5, 30],
-      ['puntosDecisivo', 'Puntos del set decisivo', 5, 30], ['tmPorSet', 'Tiempos muertos por set', 0, 3], ['maxJugadores', 'Jugadores por plantilla', 6, 20]]
+      ['puntosDecisivo', 'Puntos del set decisivo', 5, 30], ['tmPorSet', 'Tiempos muertos por set', 0, 3], ['maxJugadores', 'Jugadores por plantilla', 6, 20]],
+    raqueta: [['setsParaGanar', 'Juegos para ganar (2 = al mejor de 3, 3 = al mejor de 5, 4 = al mejor de 7)', 1, 4], ['puntosSet', 'Puntos por juego', 5, 30],
+      ['puntosDecisivo', 'Puntos del juego decisivo', 5, 30], ['tope', 'Tope de puntos (0 = sin tope)', 0, 40]],
+    padel: [['setsParaGanar', 'Sets para ganar (2 = al mejor de 3)', 1, 3], ['juegosSet', 'Juegos por set', 3, 6]],
+    tejo: [['puntosMeta', 'Puntos para ganar', 9, 54], ['minutosTiempo', 'Minutos de partida (0 = sin reloj)', 0, 90], ['maxJugadores', 'Jugadores por equipo', 1, 10]],
+    ajedrez: [['rondas', 'Rondas del suizo', 3, 11]]
   };
+  // Campos de Ajustes del deporte: el pádel y la raqueta tienen los suyos.
+  function camposDe(id) {
+    const d = deporte(id);
+    if (d.marcaSets === 'juegos') return CAMPOS.padel;
+    if (d.icono === 'raqueta') return CAMPOS.raqueta;
+    return CAMPOS[d.familia] || [];
+  }
+  // Cómo se llama a los participantes.
+  function etiquetas(t) {
+    const m = (t && t.config && t.config.participante) || 'equipo';
+    if (m === 'jugador') return { uno: 'jugador', varios: 'jugadores', Uno: 'Jugador', Varios: 'Jugadores', modo: m };
+    if (m === 'pareja') return { uno: 'pareja', varios: 'parejas', Uno: 'Pareja', Varios: 'Parejas', modo: m };
+    return { uno: 'equipo', varios: 'equipos', Uno: 'Equipo', Varios: 'Equipos', modo: m };
+  }
 
   function deporte(id) { return DEPORTES[id] || DEPORTES.futsal; }
   function familia(t) { return deporte(t && t.deporte).familia; }
@@ -114,7 +199,7 @@
   function configDe(id) {
     const d = deporte(id);
     const c = JSON.parse(JSON.stringify(Object.assign({}, COMUNES, d.config)));
-    if (d.familia === 'baloncesto' || d.familia === 'voleibol') { c.amarillasSuspension = 0; }
+    if (d.familia !== 'goles') { c.amarillasSuspension = 0; }
     return c;
   }
 
@@ -124,11 +209,15 @@
     tam = tam || 22;
     const a = `width="${tam}" height="${tam}" viewBox="0 0 24 24" class="ico-dep"`;
     if (f === 'baloncesto') return `<svg ${a}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18M5.6 5.6c3 3 3 9.8 0 12.8M18.4 5.6c-3 3-3 9.8 0 12.8"/></svg>`;
+    const ic = deporte(id).icono;
+    if (ic === 'raqueta') return `<svg ${a}><ellipse cx="9.5" cy="9.5" rx="6" ry="6"/><path d="M13.8 13.8L20 20M7 7l5 5M12 7l-5 5"/><circle cx="19" cy="5" r="1.6"/></svg>`;
+    if (ic === 'tejo') return `<svg ${a}><ellipse cx="12" cy="16" rx="8" ry="3.5"/><ellipse cx="12" cy="16" rx="3" ry="1.2"/><path d="M9 6l3 4 3-4M12 10V3"/></svg>`;
+    if (ic === 'ajedrez') return `<svg ${a}><path d="M8 21h8M9 18h6l1 3H8zM10 18l-1-6h6l-1 6M9 12a3 3 0 1 1 6 0M12 3v3M10.5 4.5h3"/></svg>`;
     if (f === 'voleibol') return `<svg ${a}><circle cx="12" cy="12" r="9"/><path d="M12 3c0 5 3 8 8 9M12 12c-4 2-6 5-6 8M12 12c4 2 9 1 9-3M12 3c-4 3-5 7-3 11"/></svg>`;
     return `<svg ${a}><circle cx="12" cy="12" r="9"/><path d="M12 8l3.5 2.5-1.3 4h-4.4l-1.3-4z" fill="currentColor"/><path d="M12 8V3.5M15.5 10.5l4-1.5M14.2 14.5l2.3 3.8M9.8 14.5l-2.3 3.8M8.5 10.5l-4-1.5"/></svg>`;
   }
 
-  const api = { DEPORTES, ORDEN, CAMPOS, COMUNES, deporte, familia, configDe, icono };
+  const api = { DEPORTES, ORDEN, GRUPOS, CAMPOS, COMUNES, deporte, familia, configDe, icono, camposDe, etiquetas };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.Deportes = api;
 })(typeof window !== 'undefined' ? window : this);

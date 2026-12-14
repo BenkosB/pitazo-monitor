@@ -349,3 +349,26 @@ body.modo-link main { padding-bottom: calc(24px + var(--seg-bot)); }
 .ins-jug input.num { text-align: center; font-family: var(--disp); font-weight: 800; font-size: 19px; color: var(--oro); }
 .ins-jug .mini.fotoj { width: 52px; height: 52px; }
 .tarjeta h2 svg { width: 22px; height: 22px; vertical-align: -4px; margin-right: 4px; }
+
+/* ---------- Deportes y torneos ---------- */
+.rejilla-dep { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.dep-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 84px; padding: 10px 6px; border-radius: 14px; border: 1px solid var(--linea-2); background: var(--sup-2); color: var(--tinta); font-size: 13px; font-weight: 700; text-align: center; line-height: 1.15; }
+.dep-card svg { color: var(--tinta-2); }
+.dep-card.on { border-color: var(--acento); background: radial-gradient(120% 120% at 50% 0%, rgba(255, 90, 31, .28), rgba(255, 90, 31, .08)); color: #fff; box-shadow: 0 0 0 1px rgba(255, 90, 31, .35), 0 8px 20px rgba(255, 90, 31, .18); }
+.dep-card.on svg { color: var(--acento-2); }
+.barra-torneos { display: flex; gap: 8px; overflow-x: auto; margin: 0 -14px 12px; padding: 0 14px 2px; scrollbar-width: none; }
+.barra-torneos::-webkit-scrollbar { display: none; }
+.tor-chip { flex: none; display: inline-flex; align-items: center; gap: 7px; max-width: 220px; padding: 8px 13px; border-radius: 999px; border: 1px solid var(--linea-2); background: var(--sup-2); color: var(--tinta); font-size: 14px; font-weight: 700; }
+.tor-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tor-chip svg { width: 18px; height: 18px; flex: none; }
+.tor-chip.on { border-color: var(--acento); background: rgba(255, 90, 31, .16); color: #ffd2bf; }
+.tor-chip.nuevo { border-style: dashed; color: var(--acento-2); background: transparent; }
+.resultado-aj { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.resultado-aj .btn { flex-direction: column; gap: 2px; min-height: 72px; padding: 8px 4px; }
+.resultado-aj .btn b { font-family: var(--disp); font-size: 26px; line-height: 1; }
+.resultado-aj .btn span { font-size: 12px; font-weight: 700; opacity: .85; }
+details summary { cursor: pointer; }
+.acc.acc-tejo { flex-direction: column; gap: 0; min-height: 58px; font-size: 15px; font-family: var(--texto); letter-spacing: 0; padding: 4px 2px; }
+.acc.acc-tejo span { line-height: 1.1; font-weight: 800; }
+.acc.acc-tejo small { font-family: var(--disp); font-size: 15px; opacity: .8; }
+.acc.acc-tejo.gol { font-size: 14px; }

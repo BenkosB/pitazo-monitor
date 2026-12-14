@@ -639,6 +639,8 @@
     document.body.classList.remove('en-partido');
     document.body.classList.toggle('sin-arquero', !!torneo() && fam() !== 'goles');
     $$('#tabs button').forEach(b => b.classList.toggle('activo', b.dataset.tab === nav.tab));
+    const tabEq = $('#tabs [data-tab="equipos"]');
+    if (tabEq && tabEq.lastChild) tabEq.lastChild.textContent = torneo() ? DP.etiquetas(torneo()).Varios : 'Equipos';
     const arriba = nav.pila[nav.pila.length - 1];
     const t = torneo();
     let enVivo = false;
@@ -668,53 +670,88 @@
 
   // ---------- Bienvenida ----------
   function vistaBienvenida(otro) {
-    if (otro) cabecera('Nuevo torneo', '');
-    let dep = 'futbol11', formato = 'liga';
-    const grupos = [['Fútbol', ['futbol11', 'futbol8', 'futbol7', 'futbol6', 'futbol5']], ['Bajo techo', ['futsal', 'microfutbol']], ['Otros', ['baloncesto', 'basket3x3', 'voleibol']]];
-    const FMT = { liga: ['Todos contra todos', 'Liga y, si quieres, fase final con los mejores'], grupos: ['Grupos + eliminación', 'Grupos y luego cuartos, semis y final'], eliminacion: ['Eliminación directa', 'Llaves desde la primera ronda'] };
+    if (otro) cabecera('Nuevo torneo', 'Escoge el deporte');
+    let dep = 'futbol11', formato = 'liga', modo = 'equipo';
+    const FMT = {
+      liga: ['Todos contra todos', 'Liga y, si quieres, fase final con los mejores'],
+      grupos: ['Grupos + eliminación', 'Grupos y luego cuartos, semis y final'],
+      eliminacion: ['Eliminación directa', 'Llaves desde la primera ronda'],
+      suizo: ['Sistema suizo', 'Rondas con rivales de puntaje parecido, sin repetir; gana quien más puntos sume']
+    };
+    const MODOS = { equipo: 'Equipos', pareja: 'Parejas', jugador: 'Individual' };
+    const formatosDe = (d) => DP.deporte(d).familia === 'ajedrez' ? ['suizo', 'liga', 'eliminacion'] : ['liga', 'grupos', 'eliminacion'];
     $view.innerHTML = `
-      <div class="portada"><h2>${otro ? 'Otro torneo' : 'Bienvenido a Pitazo'}</h2>
-      <p>Organiza torneos de fútbol, fútbol sala, microfútbol, baloncesto y voleibol: equipos y escudos, partidos en vivo, tablas, estadísticas y fase final.</p></div>
-      <div class="tarjeta"><h2>Crear torneo</h2>
-        <label class="campo">Nombre del torneo<input id="nomT" maxlength="60" placeholder="Ej.: Intercursos 2027"></label>
-        <div class="paso-t">Deporte</div>
-        ${grupos.map(([g, ids]) => `<div class="nota" style="margin:6px 0 4px">${g}</div><div class="chips">${ids.map(id => `<button class="chip chip-dep" data-dep="${id}">${DP.icono(id, 18)} ${esc(DP.deporte(id).nombre)}</button>`).join('')}</div>`).join('')}
+      <div class="portada"><h2>${otro ? 'Nuevo torneo' : 'Bienvenido a Pitazo'}</h2>
+      <p>Torneos de fútbol, fútbol sala, microfútbol, baloncesto, voleibol, tenis de mesa, bádminton, pádel, tejo, minitejo y ajedrez: partidos en vivo, tablas, estadísticas y fase final.</p></div>
+      <div class="tarjeta"><h2>1 · Deporte</h2>
+        ${DP.GRUPOS.map(([g, ids]) => `<div class="paso-t" style="margin-top:10px">${g}</div><div class="rejilla-dep">${ids.map(id => `<button class="dep-card" data-dep="${id}">${DP.icono(id, 30)}<span>${esc(DP.deporte(id).corto)}</span></button>`).join('')}</div>`).join('')}
         <p class="nota" id="regDep"></p>
-        <div class="paso-t" style="margin-top:12px">Formato</div>
-        <div class="chips">${Object.keys(FMT).map(k => `<button class="chip" data-fmt="${k}">${FMT[k][0]}</button>`).join('')}</div>
+      </div>
+      <div class="tarjeta"><h2>2 · Torneo</h2>
+        <label class="campo">Nombre del torneo<input id="nomT" maxlength="60" placeholder="Ej.: Intercursos 2027"></label>
+        <div id="filaModo"><div class="paso-t">Participan</div><div class="chips" id="modos"></div></div>
+        <div class="paso-t">Formato</div>
+        <div class="chips" id="fmts"></div>
         <p class="nota" id="notaFmt" style="margin-top:0"></p>
         <label class="interruptor" id="filaIda">Ida y vuelta<input type="checkbox" id="idaVuelta"></label>
         <button class="btn naranja ancho" id="crear" style="margin-top:10px">Crear torneo</button>
         ${otro ? '' : '<p class="nota">¿Tienes un respaldo? Puedes importarlo en Ajustes después de crear el torneo.</p>'}
       </div>`;
     const pintar = () => {
+      const d = DP.deporte(dep);
+      const modos = d.modalidades || ['equipo'];
+      if (modos.indexOf(modo) < 0) modo = (d.config.participante && modos.indexOf(d.config.participante) >= 0) ? d.config.participante : modos[0];
+      const fmts = formatosDe(dep);
+      if (fmts.indexOf(formato) < 0) formato = fmts[0];
       $$('[data-dep]').forEach(b => b.classList.toggle('on', b.dataset.dep === dep));
-      $$('[data-fmt]').forEach(b => b.classList.toggle('on', b.dataset.fmt === formato));
-      $('#regDep').textContent = DP.deporte(dep).reglas;
+      $('#regDep').textContent = d.reglas;
+      $('#filaModo').hidden = modos.length < 2;
+      $('#modos').innerHTML = modos.map(m => `<button class="chip ${m === modo ? 'on' : ''}" data-modo="${m}">${MODOS[m]}</button>`).join('');
+      $('#fmts').innerHTML = fmts.map(k => `<button class="chip ${k === formato ? 'on' : ''}" data-fmt="${k}">${FMT[k][0]}</button>`).join('');
       $('#notaFmt').textContent = FMT[formato][1] + '. Podrás ajustar los detalles en Ajustes.';
-      $('#filaIda').hidden = formato === 'eliminacion';
+      $('#filaIda').hidden = formato === 'eliminacion' || formato === 'suizo';
+      $$('[data-modo]').forEach(b => { b.onclick = () => { modo = b.dataset.modo; pintar(); }; });
+      $$('[data-fmt]').forEach(b => { b.onclick = () => { formato = b.dataset.fmt; pintar(); }; });
     };
-    $$('[data-dep]').forEach(b => { b.onclick = () => { dep = b.dataset.dep; pintar(); }; });
-    $$('[data-fmt]').forEach(b => { b.onclick = () => { formato = b.dataset.fmt; pintar(); }; });
+    $$('[data-dep]').forEach(b => {
+      b.onclick = () => {
+        dep = b.dataset.dep;
+        const d = DP.deporte(dep);
+        formato = d.config.formato || 'liga';
+        modo = d.config.participante || 'equipo';
+        pintar(); $('#nomT').focus({ preventScroll: true });
+      };
+    });
     pintar();
     $('#crear').onclick = () => {
       const n = $('#nomT').value.trim();
-      if (!n) { toast('Escribe el nombre del torneo.'); return; }
+      if (!n) { toast('Escribe el nombre del torneo.'); $('#nomT').focus(); return; }
       const t = T.nuevoTorneo(n, dep);
       t.config.formato = formato;
+      t.config.participante = modo;
+      if (modo === 'pareja') t.config.maxJugadores = 2;
+      if (modo === 'jugador') t.config.maxJugadores = 1;
       t.config.vueltas = $('#idaVuelta').checked ? 2 : 1;
       if (formato === 'grupos') t.config.pasanPorGrupo = 2;
+      if (formato === 'suizo') t.config.clasifican = 0;
       db.torneos.push(t); db.actual = t.id; guardar(true);
       nav.pila = []; nav.tab = 'equipos'; render();
-      toast('Torneo de ' + DP.deporte(dep).corto.toLowerCase() + ' creado. Ahora agrega los equipos.');
+      toast('Torneo de ' + DP.deporte(dep).corto.toLowerCase() + ' creado. Ahora agrega ' + (modo === 'jugador' ? 'los jugadores.' : modo === 'pareja' ? 'las parejas.' : 'los equipos.'));
     };
+  }
+
+  // Selector de torneos y acceso a uno nuevo (arriba en Inicio).
+  function barraTorneos(t) {
+    return `<div class="barra-torneos">${db.torneos.map(x => `<button class="tor-chip ${x.id === t.id ? 'on' : ''}" data-tor="${esc(x.id)}">${DP.icono(x.deporte, 18)}<span>${esc(x.nombre)}</span></button>`).join('')}
+      <button class="tor-chip nuevo" id="torNuevo">${ICO.mas}<span>Nuevo torneo</span></button></div>`;
   }
 
   // ---------- Inicio ----------
   function vistaInicio() {
     const t = torneo();
-    cabecera(t.nombre, DP.deporte(t.deporte).nombre);
+    cabecera(t.nombre, DP.deporte(t.deporte).nombre, `<button class="icono" id="hNuevo" aria-label="Nuevo torneo">${ICO.mas}</button>`);
     const liga = t.partidos.filter(p => p.fase === 'liga');
+    const E = DP.etiquetas(t);
     const fin = t.partidos.filter(p => p.estado === 'finalizado');
     let goles = 0;
     for (const p of t.partidos) { const m = mk(p); goles += m[p.local] + m[p.visita]; }
@@ -722,7 +759,7 @@
     const prox = ordenados(t).find(p => p.estado === 'pendiente');
     const camp = T.campeon(t);
     const conJug = t.equipos.filter(e => (e.jugadores || []).length > 0).length;
-    let h = '';
+    let h = barraTorneos(t);
     for (const eid of Object.keys(t.inscripciones || {})) {
       const e = equipo(eid); if (!e) continue;
       h += `<div class="tarjeta borde-edit" style="display:flex;gap:10px;align-items:center">${escudo(eid, 36)}<div style="flex:1"><b>Llegó la inscripción de ${esc(e.nombre)}</b><div class="nota" style="margin:0">${t.inscripciones[eid].jugadores.length} jugadores</div></div><button class="btn naranja" data-ins="${esc(eid)}">Revisar</button></div>`;
@@ -731,25 +768,25 @@
       h += `<div class="campeon">${escudo(camp, 90)}<div class="etq na" style="margin-top:10px">Campeón</div><h2>${esc(nombreEq(camp))}</h2></div>`;
     }
     h += `<div class="portada"><h2>${esc(t.nombre)}</h2><p>${esc(faseActual(t))}</p>
-      <div class="cifras"><div><b>${t.equipos.length}</b><span>equipos</span></div>
+      <div class="cifras"><div><b>${t.equipos.length}</b><span>${E.varios}</span></div>
       <div><b>${fin.length}/${t.partidos.length}</b><span>partidos</span></div>
-      <div><b>${goles}</b><span>goles</span></div></div></div>`;
+      <div><b>${String(goles).replace('.5', '½')}</b><span>${fam() === 'goles' ? 'goles' : fam() === 'voleibol' ? (t.deporte === 'voleibol' || t.config.marcaSets === 'juegos' ? 'sets' : 'juegos') : fam() === 'ajedrez' ? 'puntos jugados' : 'puntos'}</span></div></div></div>`;
     h += tarjetaFaseFinal(t);
     if (vivo) h += `<div class="seccion">En juego</div>` + tarjetaPartido(vivo);
     if (prox && !vivo) h += `<div class="seccion">Próximo partido</div>` + tarjetaPartido(prox);
     if (!liga.length && !t.llave) {
       h += `<div class="tarjeta"><h2>Para empezar</h2><ol class="pasos">
-        <li class="${t.equipos.length >= 2 ? 'hecho' : ''}">Agrega los equipos (y sus escudos)</li>
-        <li class="${t.equipos.length && conJug === t.equipos.length ? 'hecho' : ''}">Inscribe a los jugadores de cada equipo</li>
-        <li>${t.config.formato === 'eliminacion' ? 'Arma la llave de eliminación' : t.config.formato === 'grupos' ? 'Arma los grupos y genera el calendario' : 'Genera el calendario de todos contra todos'}</li>
+        <li class="${t.equipos.length >= 2 ? 'hecho' : ''}">Agrega ${E.modo === 'equipo' ? 'los equipos (y sus escudos)' : 'los ' + (E.modo === 'pareja' ? 'parejas' : 'jugadores')}</li>
+        ${E.modo === 'jugador' ? '' : `<li class="${t.equipos.length && conJug === t.equipos.length ? 'hecho' : ''}">Inscribe a los jugadores de cada ${E.uno}</li>`}
+        <li>${t.config.formato === 'eliminacion' ? 'Arma la llave de eliminación' : t.config.formato === 'grupos' ? 'Arma los grupos y genera el calendario' : t.config.formato === 'suizo' ? 'Empareja la ronda 1 del suizo' : 'Genera el calendario de todos contra todos'}</li>
         <li>Juega cada partido y registra lo que pase</li></ol>
-        <div class="fila-btns" style="margin-top:12px"><button class="btn" data-ir="equipos">Equipos</button><button class="btn naranja" data-ir="partidos">Calendario</button></div></div>`;
+        <div class="fila-btns" style="margin-top:12px"><button class="btn" data-ir="equipos">${E.Varios}</button><button class="btn naranja" data-ir="partidos">Calendario</button></div></div>`;
     } else if (liga.length) {
       const tb = T.tabla(t).slice(0, 4);
       h += `<div class="seccion">Arriba en la tabla</div><div class="tabla-wrap"><table class="t"><tbody>` +
         tb.map(f => `<tr><td class="pos">${f.pos}</td><td class="izq"><div class="eqc">${escudo(f.eq, 22)}<span>${esc(nombreEq(f.eq))}</span></div></td><td>${f.pj} PJ</td><td class="pts">${f.pts}</td></tr>`).join('') +
         `</tbody></table></div>`;
-      const k = fam() === 'baloncesto' ? 'puntos' : fam() === 'goles' ? 'goles' : 'mvp';
+      const k = fam() === 'baloncesto' || fam() === 'tejo' ? 'puntos' : fam() === 'goles' ? 'goles' : 'mvp';
       const js = Object.values(T.estadisticasJugadores(t)).filter(s => s[k] > 0).sort((a, b) => b[k] - a[k]);
       if (js.length) {
         const g = js[0];
@@ -760,6 +797,9 @@
     enlazarPartidos();
     $$('[data-ir]').forEach(b => { b.onclick = () => ir(b.dataset.ir); });
     $$('[data-ins]').forEach(b => { b.onclick = () => { const e = equipo(b.dataset.ins); if (e) hojaInscripcion(e); }; });
+    $$('[data-tor]').forEach(b => { b.onclick = () => { if (b.dataset.tor === db.actual) return; db.actual = b.dataset.tor; guardar(); programarRecoger(500); render(); }; });
+    $('#torNuevo').onclick = () => abrir({ tipo: 'nuevo' });
+    $('#hNuevo').onclick = () => abrir({ tipo: 'nuevo' });
     enlazarFaseFinal();
   }
 
@@ -792,8 +832,9 @@
     if (camp) return 'Torneo terminado';
     const pend = ordenados(t).filter(p => p.estado !== 'finalizado');
     if (!t.partidos.length) return DP.deporte(t.deporte).nombre + ' · inscripción de equipos';
-    if (!pend.length) return 'Todos los partidos jugados';
+    if (!pend.length) return t.config.formato === 'suizo' ? 'Ronda ' + T.rondaSuiza(t) + ' de ' + (t.config.rondas || 5) + ' terminada' : 'Todos los partidos jugados';
     const f = pend[0].fase;
+    if (f === 'liga' && t.config.formato === 'suizo') return 'Sistema suizo · Ronda ' + pend[0].jornada + ' de ' + (t.config.rondas || 5);
     if (f === 'liga') {
       const jornadas = Math.max.apply(null, t.partidos.filter(p => p.fase === 'liga').map(p => p.jornada));
       return (t.config.formato === 'grupos' ? 'Fase de grupos' : 'Todos contra todos') + ' · Jornada ' + pend[0].jornada + ' de ' + jornadas;
@@ -849,7 +890,12 @@
     if (!liga.length && !t.llave && !ed) {
       const n = t.equipos.length;
       const v = cfg.vueltas === 2 ? 2 : 1;
-      if (cfg.formato === 'eliminacion') {
+      if (cfg.formato === 'suizo') {
+        h = `<div class="tarjeta"><h2>Sistema suizo</h2>
+          <p>Con <b>${n}</b> jugadores se juegan <b>${cfg.rondas || 5}</b> rondas. En cada una se enfrentan jugadores con puntaje parecido, sin repetir rival y alternando blancas y negras${n % 2 ? '; como son impares, en cada ronda uno queda libre y suma 1 punto' : ''}.</p>
+          <p class="nota">La ronda 1 empareja la primera mitad de la lista contra la segunda (el orden de la lista es la siembra). Las demás rondas se emparejan cuando termine la anterior.</p>
+          <button class="btn naranja ancho" id="gen" ${n < 2 ? 'disabled' : ''} style="margin-top:12px">Emparejar ronda 1</button></div>`;
+      } else if (cfg.formato === 'eliminacion') {
         let S = 2; while (S < n) S *= 2;
         h = `<div class="tarjeta"><h2>Llave de eliminación</h2>
           <p>Con <b>${n}</b> equipos la llave es de <b>${S}</b>${S > n ? `: ${S - n} equipo${S - n === 1 ? '' : 's'} pasa${S - n === 1 ? '' : 'n'} directo a la segunda ronda` : ''}. Quien pierde queda eliminado${cfg.tercerPuesto ? '; hay partido por el tercer puesto' : ''}.</p>
@@ -893,13 +939,20 @@
       for (const j of jornadas) {
         const ps = ordenados(t).filter(p => p.fase === 'liga' && p.jornada === j);
         const juegan = new Set(); ps.forEach(p => { juegan.add(p.local); juegan.add(p.visita); });
-        const descansa = cfg.formato === 'grupos' ? [] : t.equipos.filter(e => !juegan.has(e.id));
-        h += `<div class="seccion">Jornada ${j}${ed ? ` <button class="chip" data-progj="${j}">Programar fecha</button>` : ''}</div>` + ps.map(tarjetaPartido).join('') +
-          (descansa.length ? `<p class="nota" style="margin:-2px 4px 8px">Descansa: ${descansa.map(e => esc(e.nombre)).join(', ')}</p>` : '');
+        const suizo = cfg.formato === 'suizo';
+        const descansa = cfg.formato === 'grupos' ? [] : suizo ? (t.byes || []).filter(b => b.ronda === j).map(b => equipo(b.equipo)).filter(Boolean) : t.equipos.filter(e => !juegan.has(e.id));
+        h += `<div class="seccion">${suizo ? 'Ronda' : 'Jornada'} ${j}${ed ? ` <button class="chip" data-progj="${j}">Programar fecha</button>` : ''}</div>` + ps.map(tarjetaPartido).join('') +
+          (descansa.length ? `<p class="nota" style="margin:-2px 4px 8px">${suizo ? 'Libre (suma 1 punto)' : 'Descansa'}: ${descansa.map(e => esc(e.nombre)).join(', ')}</p>` : '');
+      }
+      if (cfg.formato === 'suizo' && !ed) {
+        const motivo = T.motivoSinRonda(t);
+        const r = T.rondaSuiza(t);
+        if (!motivo) h += `<button class="btn naranja ancho" id="sigRonda" style="margin-top:8px">Emparejar ronda ${r + 1} de ${cfg.rondas || 5}</button>`;
+        else if (r < (cfg.rondas || 5)) h += `<p class="nota">${esc(motivo)} Después podrás emparejar la ronda ${r + 1}.</p>`;
       }
       const empezado = t.partidos.some(p => p.estado !== 'pendiente');
       const faltan = t.equipos.some(e => !liga.some(p => p.local === e.id || p.visita === e.id));
-      if (!ed && !empezado && (liga.length || t.llave)) h += `<button class="btn suave ancho" id="regen" style="margin-top:12px">${cfg.formato === 'eliminacion' ? 'Rehacer la llave' : 'Rehacer calendario'}${faltan && cfg.formato !== 'eliminacion' ? ' (hay equipos nuevos)' : ''}</button>`;
+      if (!ed && !empezado && (liga.length || t.llave) && !(cfg.formato === 'suizo' && T.rondaSuiza(t) > 1)) h += `<button class="btn suave ancho" id="regen" style="margin-top:12px">${cfg.formato === 'eliminacion' ? 'Rehacer la llave' : 'Rehacer calendario'}${faltan && cfg.formato !== 'eliminacion' ? ' (hay equipos nuevos)' : ''}</button>`;
       else if (!ed && faltan) h += `<p class="nota">Hay equipos que no están en el calendario. Puedes agregar sus partidos con el lápiz (editar calendario).</p>`;
     }
     $view.innerHTML = h;
@@ -918,12 +971,17 @@
       if (err) { toast(err); return; }
       guardar(true); render(); toast('Llave armada.');
     };
+    if ($('#sigRonda')) $('#sigRonda').onclick = () => {
+      const err = T.generarRondaSuiza(t);
+      if (err) { toast(err); return; }
+      guardar(true); render(); toast('Ronda ' + T.rondaSuiza(t) + ' emparejada.');
+    };
     if ($('#sortear')) $('#sortear').onclick = () => { T.sortearGrupos(t, false); guardar(); render(); toast('Grupos sorteados.'); };
     if ($('#aMano')) $('#aMano').onclick = () => { nav.editarCal = true; render(); hojaEditarPartido(null); };
     const re = $('#regen');
     if (re) re.onclick = async () => {
       if (await confirmar('Se borrará el calendario actual (con fechas y cambios hechos a mano) y se hará uno nuevo con los equipos inscritos.', 'Rehacer')) {
-        t.partidos = []; delete t.llave; guardar(true); render();
+        t.partidos = []; delete t.llave; t.byes = []; guardar(true); render();
       }
     };
   }
@@ -1070,34 +1128,78 @@
   }
 
   // ---------- Equipos ----------
+  // Individual: el participante tiene un solo jugador con su mismo nombre (para estadísticas y tarjeta).
+  function sincronizarIndividual(t, e) {
+    if (DP.etiquetas(t).modo !== 'jugador') return;
+    const j = e.jugadores && e.jugadores[0];
+    e.jugadores = [Object.assign(j || { id: T.uid(), numero: null }, { nombre: e.nombre })];
+  }
+
   function vistaEquipos() {
     const t = torneo();
-    cabecera('Equipos', t.nombre);
-    const lista = t.equipos.map(e => `<button class="eq-fila" data-eq="${esc(e.id)}">${ES.html(e, 40)}<div class="nom"><b>${esc(e.nombre)}</b><span>${(e.jugadores || []).length} jugador${(e.jugadores || []).length === 1 ? '' : 'es'}</span></div>${ICO.chev}</button>`).join('');
+    const E = DP.etiquetas(t);
+    cabecera(E.Varios, t.nombre);
+    const sub = (e) => E.modo === 'jugador' ? (t.config.formato === 'suizo' ? 'Siembra n.º ' + (t.equipos.indexOf(e) + 1) : '') :
+      E.modo === 'pareja' ? (e.jugadores || []).map(j => j.nombre).join(' / ') || 'Sin integrantes' :
+        `${(e.jugadores || []).length} jugador${(e.jugadores || []).length === 1 ? '' : 'es'}`;
+    const lista = t.equipos.map(e => `<button class="eq-fila" data-eq="${esc(e.id)}">${ES.html(e, 40)}<div class="nom"><b>${esc(e.nombre)}</b><span>${esc(sub(e))}</span></div>${ICO.chev}</button>`).join('');
     $view.innerHTML = (t.equipos.length ? `<div class="lista-eq">${lista}</div>` :
-      `<div class="vacio-msg"><strong>Aún no hay equipos</strong>Agrega cada equipo con su nombre, escudo y jugadores.</div>`) +
-      `<button class="btn naranja ancho" id="nuevoEq" style="margin-top:14px">${ICO.mas} Agregar equipo</button>`;
+      `<div class="vacio-msg"><strong>Aún no hay ${E.varios}</strong>${E.modo === 'equipo' ? 'Agrega cada equipo con su nombre, escudo y jugadores.' : E.modo === 'pareja' ? 'Agrega cada pareja con sus dos integrantes.' : 'Agrega a cada jugador con su nombre.'}</div>`) +
+      `<button class="btn naranja ancho" id="nuevoEq" style="margin-top:14px">${ICO.mas} Agregar ${E.uno}</button>
+      ${E.modo === 'jugador' && t.equipos.length === 0 ? '' : ''}
+      ${E.modo !== 'equipo' ? `<button class="btn suave ancho" id="variosEq" style="margin-top:8px">${ICO.texto} Agregar varios a la vez</button>` : ''}
+      ${t.config.formato === 'suizo' && t.equipos.length ? '<p class="nota">El orden de la lista es la siembra del suizo (el primero es el más fuerte). Para cambiarla, borra y vuelve a agregar, o agrégalos de una vez en orden.</p>' : ''}`;
     $$('[data-eq]').forEach(b => { b.onclick = () => abrir({ tipo: 'equipo', id: b.dataset.eq }); });
     $('#nuevoEq').onclick = () => {
       const empezado = t.partidos.some(p => p.estado !== 'pendiente');
-      const e = { id: T.uid(), nombre: 'Equipo ' + (t.equipos.length + 1), escudo: null, jugadores: [] };
+      const e = { id: T.uid(), nombre: E.Uno + ' ' + (t.equipos.length + 1), escudo: null, jugadores: [] };
       e.escudo = ES.proponer(e.nombre, 0);
       e.nuevo = true;
+      sincronizarIndividual(t, e);
       t.equipos.push(e); guardar();
       abrir({ tipo: 'equipo', id: e.id });
-      if (t.partidos.length) toast(empezado ? 'El torneo ya empezó: este equipo no entrará al calendario.' : 'Recuerda rehacer el calendario en Partidos.', 4500);
+      if (t.partidos.length && t.config.formato !== 'suizo') toast(empezado ? 'El torneo ya empezó: este ' + E.uno + ' no entrará al calendario.' : 'Recuerda rehacer el calendario en Partidos.', 4500);
     };
+    if ($('#variosEq')) $('#variosEq').onclick = () => hojaVarios(t);
+  }
+
+  // Agregar varios jugadores o parejas pegando o escribiendo una lista (uno por línea; parejas con «/»).
+  function hojaVarios(t) {
+    const E = DP.etiquetas(t);
+    abrirHoja(`<h3>Agregar ${E.varios}</h3>
+      <p class="nota" style="margin:0 0 8px">Uno por línea. ${E.modo === 'pareja' ? 'Escribe los dos integrantes separados por «/», por ejemplo: <b>Ana Ruiz / Luis Gómez</b>.' : t.config.formato === 'suizo' ? 'En orden de fuerza: el primero es el cabeza de serie.' : ''} Puedes dictar con el micrófono del teclado.</p>
+      <label class="campo"><textarea id="txtV" placeholder="${E.modo === 'pareja' ? 'Ana Ruiz / Luis Gómez' : 'Ana Ruiz'}"></textarea></label>
+      <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn verde" data-ok>Agregar</button></div>`, (pn) => {
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      pn.querySelector('[data-ok]').onclick = () => {
+        const lineas = $('#txtV', pn).value.split(/\n+/).map(x => x.trim()).filter(Boolean).slice(0, 200);
+        if (!lineas.length) { toast('Escribe al menos uno.'); return; }
+        for (const l of lineas) {
+          const partes = l.split('/').map(x => PL.titulo(x.trim())).filter(Boolean).slice(0, 2);
+          const nombre = E.modo === 'pareja' ? partes.map(x => x.split(' ')[0] + (x.split(' ')[1] ? ' ' + x.split(' ')[1] : '')).join(' / ') : PL.titulo(l).slice(0, 40);
+          const e = { id: T.uid(), nombre: nombre.slice(0, 40), escudo: null, jugadores: [] };
+          e.escudo = ES.proponer(e.nombre, t.equipos.length);
+          if (E.modo === 'pareja') e.jugadores = partes.map(x => ({ id: T.uid(), numero: null, nombre: x.slice(0, 60) }));
+          sincronizarIndividual(t, e);
+          t.equipos.push(e);
+        }
+        guardar(true); cerrarHoja(); render(); toast(lineas.length + ' agregados.');
+      };
+    });
   }
 
   function vistaEquipo(id) {
     const t = torneo(), e = equipo(id);
     if (!e) { nav.pila.pop(); render(); return; }
-    cabecera(e.nombre, 'Equipo');
+    const E = DP.etiquetas(t);
+    cabecera(e.nombre, E.Uno);
+    sincronizarIndividual(t, e);
     const max = t.config.maxJugadores;
     const n = e.jugadores.length;
+    const ind = E.modo === 'jugador';
     $view.innerHTML = `
       <div class="tarjeta">
-        <label class="campo">Nombre del equipo<input id="nomEq" maxlength="40" value="${esc(e.nuevo ? '' : e.nombre)}" placeholder="${esc(e.nombre)}"></label>
+        <label class="campo">${ind ? 'Nombre del jugador' : 'Nombre ' + (E.modo === 'pareja' ? 'de la pareja' : 'del equipo')}<input id="nomEq" maxlength="40" value="${esc(e.nuevo ? '' : e.nombre)}" placeholder="${esc(e.nombre)}"></label>
         ${t.config.formato === 'grupos' ? `<div class="paso-t">Grupo</div><div class="chips">${T.nombresGrupos(t).map(g => `<button class="chip ${e.grupo === g ? 'on' : ''}" data-grupo="${g}" ${t.partidos.some(p => p.fase === 'liga') ? 'disabled' : ''}>Grupo ${g}</button>`).join('')}</div>` : ''}
         <div class="escudo-editor"><div class="prev" id="prevEsc">${ES.html(e, 80)}</div>
           <div class="fila-btns" style="flex:1">
@@ -1107,8 +1209,10 @@
             <button class="btn suave" id="escNada">En blanco</button>
           </div></div>
       </div>
+      ${ind ? `<div class="tarjeta" style="display:flex;gap:12px;align-items:center"><div class="foto-grande" style="width:64px;height:84px">${e.jugadores[0].foto ? `<img src="${esc(e.jugadores[0].foto)}" alt="">` : ICO.foto}</div><div style="flex:1"><b>Foto y tarjeta</b><p class="nota" style="margin:2px 0 8px">La foto sale en su tarjeta de jugador.</p><button class="btn suave" id="indFoto">${ICO.camara} Foto y tarjeta</button></div></div>
+        <button class="btn rojo ancho" id="delEq" style="margin-top:6px">${ICO.borrar} Eliminar jugador</button>` : `
       ${t.inscripciones && t.inscripciones[e.id] ? `<div class="tarjeta borde-edit" style="display:flex;gap:10px;align-items:center"><b style="flex:1">Llegó la inscripción del delegado</b><button class="btn naranja" id="verIns">Revisar</button></div>` : ''}
-      <div class="seccion">Jugadores <span class="cuenta ${n > max ? 'mal' : ''}">${n}/${max}</span></div>
+      <div class="seccion">${E.modo === 'pareja' ? 'Integrantes' : 'Jugadores'} <span class="cuenta ${n > max ? 'mal' : ''}">${n}/${max}</span></div>
       <div class="fila-btns" style="margin-bottom:10px"><button class="btn suave" id="linkIns">${ICO.compartir} ${linkDeEquipo(t, e.id) ? 'Reenviar link de inscripción' : 'Link de inscripción'}</button>${n ? `<button class="btn suave" id="verTarj">${ICO.foto} Tarjetas</button>` : ''}</div>
       <div class="tarjeta">
         <div class="fila-btns" style="margin-bottom:10px">
@@ -1118,9 +1222,9 @@
         </div>
         <div id="listaJug">${e.jugadores.map(filaJugador).join('')}</div>
         <div class="jug" style="border:0"><input class="num" id="nNum" inputmode="numeric" maxlength="3" placeholder="#"><input id="nNom" maxlength="60" placeholder="Nombre del jugador" enterkeyhint="done"><button class="mini arq" id="nArq" title="Arquero">A</button><button class="mini" id="nAdd" aria-label="Agregar">${ICO.mas}</button></div>
-        <p class="nota">${fam() === 'goles' ? 'Toca <b>A</b> si quieres marcar arqueros (es opcional: cualquiera puede atajar). ' : ''}Este torneo admite hasta ${max} jugadores por equipo (puedes cambiarlo en Ajustes).</p>
+        <p class="nota">${fam() === 'goles' ? 'Toca <b>A</b> si quieres marcar arqueros (es opcional: cualquiera puede atajar). ' : ''}Este torneo admite hasta ${max} jugadores por ${E.uno} (puedes cambiarlo en Ajustes).</p>
       </div>
-      <button class="btn rojo ancho" id="delEq" style="margin-top:6px">${ICO.borrar} Eliminar equipo</button>`;
+      <button class="btn rojo ancho" id="delEq" style="margin-top:6px">${ICO.borrar} Eliminar ${E.uno}</button>`}`;
 
     const nom = $('#nomEq');
     nom.oninput = () => {
@@ -1128,6 +1232,7 @@
       const viejo = e.nombre;
       e.nombre = v || viejo;
       if (v) delete e.nuevo;
+      sincronizarIndividual(t, e);
       // si el escudo es la propuesta automática con iniciales, actualiza las iniciales
       if (v && e.escudo && e.escudo.tipo === 'gen' && e.escudo.texto === ES.iniciales(viejo)) {
         e.escudo.texto = ES.iniciales(v); $('#prevEsc').innerHTML = ES.html(e, 80);
@@ -1147,6 +1252,18 @@
       } catch (err) { toast(err.message); }
     };
 
+    const borrarEq = async () => {
+      const usa = t.partidos.filter(p => p.local === e.id || p.visita === e.id);
+      if (usa.some(p => p.estado !== 'pendiente')) { toast('Ya jugó partidos: no se puede eliminar.'); return; }
+      if (await confirmar(`Se eliminará ${e.nombre}${usa.length ? ' y sus partidos pendientes (rehaz el calendario después)' : ''}.`, 'Eliminar', true)) {
+        t.partidos = t.partidos.filter(p => usa.indexOf(p) < 0);
+        t.equipos = t.equipos.filter(x => x.id !== e.id);
+        guardar(true); nav.pila.pop(); render();
+      }
+    };
+    $$('[data-grupo]').forEach(b => { b.onclick = () => { e.grupo = b.dataset.grupo; guardar(); $$('[data-grupo]').forEach(x => x.classList.toggle('on', x === b)); }; });
+    $('#delEq').onclick = borrarEq;
+    if (ind) { $('#indFoto').onclick = () => hojaFotoJugador(e, e.jugadores[0]); return; }
     const listaJ = $('#listaJug');
     const enlazarJug = () => {
       $$('.jug[data-j]', listaJ).forEach(row => {
@@ -1165,7 +1282,6 @@
       });
     };
     enlazarJug();
-    $$('[data-grupo]').forEach(b => { b.onclick = () => { e.grupo = b.dataset.grupo; guardar(); $$('[data-grupo]').forEach(x => x.classList.toggle('on', x === b)); }; });
     let nArq = false;
     $('#nArq').onclick = (ev) => { nArq = !nArq; ev.currentTarget.classList.toggle('on', nArq); };
     const agregar = () => {
@@ -1184,15 +1300,6 @@
     if ($('#verTarj')) $('#verTarj').onclick = () => abrir({ tipo: 'tarjetas', id: e.id });
     $('#jDictar').onclick = () => hojaDictado(e);
     $('#jFoto').onclick = () => leerFotoPlanilla(e);
-    $('#delEq').onclick = async () => {
-      const usa = t.partidos.filter(p => p.local === e.id || p.visita === e.id);
-      if (usa.some(p => p.estado !== 'pendiente')) { toast('Este equipo ya jugó partidos: no se puede eliminar.'); return; }
-      if (await confirmar(`Se eliminará ${e.nombre}${usa.length ? ' y sus partidos pendientes (rehaz el calendario después)' : ''}.`, 'Eliminar', true)) {
-        t.partidos = t.partidos.filter(p => usa.indexOf(p) < 0);
-        t.equipos = t.equipos.filter(x => x.id !== e.id);
-        guardar(true); nav.pila.pop(); render();
-      }
-    };
   }
 
   function filaJugador(j) {
@@ -1495,7 +1602,7 @@
     const cfg = torneo().config;
     const seg = Math.floor(transcurrido(p));
     const e = Object.assign({ id: T.uid(), tiempo: p.reloj.tiempo, seg: seg, abs: T.absoluto(cfg, p.reloj.tiempo, seg), ts: Date.now() }, ev);
-    if (DP.familia(torneo()) === 'voleibol') { e.seg = 0; e.abs = p.eventos.length; }
+    if (DP.familia(torneo()) === 'voleibol' || (DP.familia(torneo()) === 'tejo' && !(cfg.minutosTiempo > 0))) { e.seg = 0; e.abs = p.eventos.length; }
     if (e.tipo === 'gol' || e.tipo === 'autogol') {
       const recibe = e.tipo === 'gol' ? T.otro(p, e.equipo) : e.equipo;
       e.arqueroRival = T.arqueroEnCancha(p, recibe, e.abs);
@@ -1519,6 +1626,7 @@
     const f = fam();
     if (f === 'baloncesto') enVivoBasket(t, p);
     else if (f === 'voleibol') enVivoVoley(t, p);
+    else if (f === 'tejo') enVivoTejo(t, p);
     else enVivo(t, p);
   }
 
@@ -1530,6 +1638,7 @@
   }
 
   function prePartido(t, p) {
+    if (fam() === 'ajedrez') return preAjedrez(t, p);
     const susp = T.suspendidosPara(t, p);
     $view.innerHTML = `
       <div class="marcador"><div class="equipos">
@@ -1545,13 +1654,13 @@
       <button class="btn verde ancho" id="iniciar" style="min-height:56px;font-size:18px">${ICO.play.replace('<svg', '<svg style="fill:currentColor"')} Iniciar partido</button>
       <div class="fila-btns" style="margin-top:10px"><button class="btn suave" id="rapido">Cargar solo el resultado</button>${LINK ? '' : `<button class="btn suave" id="editP">${ICO.lapiz} Editar partido</button>`}</div>
       ${LINK ? '' : `<button class="btn suave ancho" id="linkArb" style="margin-top:10px">${ICO.pito} Link para el árbitro</button>`}
-      <p class="nota">«Cargar solo el resultado» sirve si el partido no se registró en vivo: ${fam() === 'voleibol' ? 'escribes el marcador de cada set' : 'los ' + (fam() === 'goles' ? 'goles' : 'puntos') + ' quedan sin autor'}.</p>`;
+      <p class="nota">«Cargar solo el resultado» sirve si el partido no se registró en vivo: ${fam() === 'voleibol' ? 'escribes el marcador de cada ' + (t.config.marcaSets === 'juegos' ? 'set (en juegos)' : t.deporte === 'voleibol' ? 'set' : 'juego') : 'los ' + (fam() === 'goles' ? 'goles' : 'puntos') + ' quedan sin autor'}.</p>`;
     $('#iniciar').onclick = async () => {
       if (fam() !== 'goles') {
         p.estado = 'envivo'; p.inicio = Date.now();
         p.reloj = { tiempo: 1, transcurrido: 0, corriendo: false, desde: null };
         guardar(true); render();
-        if (fam() === 'baloncesto') toast('Toca ▶ para arrancar el reloj.');
+        if (fam() === 'baloncesto' || (fam() === 'tejo' && t.config.minutosTiempo > 0)) toast('Toca ▶ para arrancar el reloj.');
         return;
       }
       p.arqueros = {}; p.arqueros[p.local] = $('#aL').value || null; p.arqueros[p.visita] = $('#aV').value || null;
@@ -1598,18 +1707,18 @@
       <div style="display:flex;align-items:center;justify-content:center;gap:8px"><button class="btn suave" data-m="${eq}">−</button><input id="${idg}" class="entrada" inputmode="numeric" value="0" style="width:74px;text-align:center;font-family:var(--disp);font-size:30px;font-weight:800;padding:6px"><button class="btn suave" data-p="${eq}">+</button></div></div>`;
     abrirHoja(`<h3>Resultado</h3><div class="dos">${lado(p.local, 'gL')}${lado(p.visita, 'gV')}</div>
       <div class="fila-btns" style="margin-top:14px"><button class="btn claro" data-no>Cancelar</button><button class="btn verde" data-ok>Guardar resultado</button></div>`, (pn) => {
-      const leer = () => { [['gL', p.local], ['gV', p.visita]].forEach(([id, eq]) => { const v = parseInt($('#' + id, pn).value, 10); g[eq] = isNaN(v) ? 0 : Math.max(0, Math.min(f === 'baloncesto' ? 300 : 99, v)); }); };
+      const leer = () => { [['gL', p.local], ['gV', p.visita]].forEach(([id, eq]) => { const v = parseInt($('#' + id, pn).value, 10); g[eq] = isNaN(v) ? 0 : Math.max(0, Math.min(f === 'baloncesto' || f === 'tejo' ? 300 : 99, v)); }); };
       $$('input', pn).forEach(i => { i.oninput = leer; });
       $$('[data-m]', pn).forEach(b => { b.onclick = () => { leer(); g[b.dataset.m] = Math.max(0, g[b.dataset.m] - paso); pinta(pn); }; });
       $$('[data-p]', pn).forEach(b => { b.onclick = () => { leer(); g[b.dataset.p] = g[b.dataset.p] + paso; pinta(pn); }; });
       pn.querySelector('[data-no]').onclick = cerrarHoja;
       pn.querySelector('[data-ok]').onclick = () => {
         leer();
-        if (g[p.local] === g[p.visita] && (f === 'baloncesto' || T.esEliminatoria(p))) { toast(f === 'baloncesto' ? 'En baloncesto no hay empates.' : 'En la fase final debe haber un ganador. Regístralo en vivo para cargar los penales.'); return; }
+        if (g[p.local] === g[p.visita] && (f === 'baloncesto' || f === 'tejo' || T.esEliminatoria(p))) { toast(f === 'baloncesto' ? 'En baloncesto no hay empates.' : f === 'tejo' ? 'En tejo debe haber un ganador.' : 'En la fase final debe haber un ganador. Regístralo en vivo para cargar los penales.'); return; }
         p.eventos = [];
         const ahora = Date.now();
-        if (f === 'baloncesto') {
-          for (const eq of [p.local, p.visita]) if (g[eq]) p.eventos.push({ id: T.uid(), tipo: 'canasta', valor: g[eq], equipo: eq, jugador: null, tiempo: 1, seg: 0, abs: 0, ts: ahora, rapido: true });
+        if (f === 'baloncesto' || f === 'tejo') {
+          for (const eq of [p.local, p.visita]) if (g[eq]) p.eventos.push({ id: T.uid(), tipo: f === 'tejo' ? 'tejo' : 'canasta', valor: g[eq], equipo: eq, jugador: null, tiempo: 1, seg: 0, abs: 0, ts: ahora, rapido: true });
         } else {
           for (const eq of [p.local, p.visita]) for (let i = 0; i < g[eq]; i++) p.eventos.push({ id: T.uid(), tipo: 'gol', equipo: eq, jugador: null, tiempo: 1, seg: 0, abs: 0, ts: ahora, rapido: true });
         }
@@ -1620,9 +1729,10 @@
   }
 
   function resultadoRapidoVoley(p) {
-    const cfg = torneo().config, sp = cfg.setsParaGanar || 2, max = sp * 2 - 1;
-    const filas = Array.from({ length: max }, (_, i) => `<div class="dos" style="align-items:center;margin-bottom:6px"><label class="campo" style="margin:0">Set ${i + 1} · ${esc(nombreEq(p.local))}<input class="entrada" inputmode="numeric" data-s="${i}" data-l></label><label class="campo" style="margin:0">${esc(nombreEq(p.visita))}<input class="entrada" inputmode="numeric" data-s="${i}" data-v></label></div>`).join('');
-    abrirHoja(`<h3>Marcador por sets</h3><p class="nota" style="margin:0 0 10px">Deja vacíos los sets que no se jugaron.</p>${filas}
+    const t = torneo(), cfg = t.config, sp = cfg.setsParaGanar || 2, max = sp * 2 - 1;
+    const nomSet = (i) => (cfg.marcaSets === 'juegos' ? (cfg.superTiebreak && i === max - 1 ? 'Súper tie-break' : 'Set ' + (i + 1) + ' (juegos)') : t.deporte === 'voleibol' ? 'Set ' + (i + 1) : 'Juego ' + (i + 1));
+    const filas = Array.from({ length: max }, (_, i) => `<div class="dos" style="align-items:center;margin-bottom:6px"><label class="campo" style="margin:0">${nomSet(i)} · ${esc(nombreEq(p.local))}<input class="entrada" inputmode="numeric" data-s="${i}" data-l></label><label class="campo" style="margin:0">${esc(nombreEq(p.visita))}<input class="entrada" inputmode="numeric" data-s="${i}" data-v></label></div>`).join('');
+    abrirHoja(`<h3>Marcador por ${t.deporte === 'voleibol' || cfg.marcaSets === 'juegos' ? 'sets' : 'juegos'}</h3><p class="nota" style="margin:0 0 10px">Deja vacíos los que no se jugaron.</p>${filas}
       <div class="fila-btns" style="margin-top:10px"><button class="btn claro" data-no>Cancelar</button><button class="btn verde" data-ok>Guardar resultado</button></div>`, (pn) => {
       pn.querySelector('[data-no]').onclick = cerrarHoja;
       pn.querySelector('[data-ok]').onclick = () => {
@@ -1959,6 +2069,8 @@
   function enVivoVoley(t, p) {
     const cfg = t.config;
     const sets = T.setsDe(p, cfg);
+    const pad = cfg.marcaSets === 'juegos' ? T.padel(p, cfg) : null;
+    const nomSet = t.deporte === 'voleibol' || pad ? 'Set' : 'Juego';
     const m = mk(p);
     const sp = cfg.setsParaGanar || 2;
     const terminado = m[p.local] >= sp || m[p.visita] >= sp;
@@ -1966,13 +2078,14 @@
     const nSet = terminado ? sets.length : sets.length;
     p.reloj.tiempo = nSet;
     const decisivo = (m[p.local] === sp - 1 && m[p.visita] === sp - 1);
-    const meta = decisivo ? cfg.puntosDecisivo : cfg.puntosSet;
+    const meta = pad ? (pad.superTB ? 'súper tie-break a 10' : pad.tiebreak ? 'muerte súbita a 7' : (cfg.juegosSet || 6) + ' juegos') : (decisivo ? cfg.puntosDecisivo : cfg.puntosSet) + (cfg.tope ? ' (tope ' + cfg.tope + ')' : '');
     const tmUsados = (eq) => p.eventos.filter(e => e.tipo === 'tiempomuerto' && e.equipo === eq && e.tiempo === nSet).length;
     const lado = (eq) => `<div class="col"><div class="cab">${esc(nombreEq(eq))}</div>
       <button class="acc gol" data-pt="${eq}" ${terminado ? 'disabled' : ''} style="min-height:84px;font-size:30px">+1</button>
       <div class="mini-acc"><button class="acc" data-a="amarilla" data-eq="${eq}"><span class="tarj a"></span>Amar.</button><button class="acc" data-a="roja" data-eq="${eq}"><span class="tarj r"></span>Roja</button></div>
-      <button class="acc" data-a="tm" data-eq="${eq}" ${terminado || tmUsados(eq) >= cfg.tmPorSet ? 'disabled' : ''}>T. muerto (${tmUsados(eq)}/${cfg.tmPorSet})</button></div>`;
-    const anteriores = sets.filter(s => s.ganador).map((s, i) => `<span class="per" style="margin:0 3px">S${i + 1} ${s.l}-${s.v}</span>`).join('');
+      ${cfg.tmPorSet > 0 ? `<button class="acc" data-a="tm" data-eq="${eq}" ${terminado || tmUsados(eq) >= cfg.tmPorSet ? 'disabled' : ''}>T. muerto (${tmUsados(eq)}/${cfg.tmPorSet})</button>` : ''}</div>`;
+    const anteriores = sets.filter(s => s.ganador).map((s, i) => `<span class="per" style="margin:0 3px">${nomSet[0]}${i + 1} ${s.l}-${s.v}</span>`).join('');
+    const juegoTxt = pad && !terminado ? (pad.tiebreak || pad.superTB ? `${pad.juego.l} - ${pad.juego.v}` : `${T.puntoPadel(pad.juego.l, pad.juego.v, cfg.puntoOro !== false)} - ${T.puntoPadel(pad.juego.v, pad.juego.l, cfg.puntoOro !== false)}`) : '';
     $view.innerHTML = `
       <div class="marcador">
         <div class="equipos">
@@ -1980,8 +2093,9 @@
           <div class="goles">${actual ? actual.l : m[p.local]}<i>:</i>${actual ? actual.v : m[p.visita]}</div>
           <div class="eqm">${escudo(p.visita, 54)}<b>${esc(nombreEq(p.visita))}</b></div>
         </div>
-        <div class="reloj"><span class="per">${terminado ? 'Partido terminado' : 'SET ' + nSet + ' · a ' + meta + (decisivo ? ' (decisivo)' : '')}</span></div>
-        <div class="reloj" style="margin-top:6px"><span class="per">Sets ${m[p.local]} - ${m[p.visita]}</span></div>
+        ${pad && !terminado ? `<div class="reloj"><div class="t" style="font-size:40px;min-width:0">${juegoTxt}</div></div><div class="reloj" style="margin-top:2px"><span class="nota" style="margin:0">${pad.tiebreak || pad.superTB ? 'Puntos de la muerte súbita' : 'Puntos del juego'}${!pad.tiebreak && !pad.superTB && cfg.puntoOro !== false && pad.juego.l === 3 && pad.juego.v === 3 ? ' · <b style="color:var(--oro)">PUNTO DE ORO</b>' : ''}</span></div>` : ''}
+        <div class="reloj"><span class="per">${terminado ? 'Partido terminado' : nomSet.toUpperCase() + ' ' + nSet + ' · ' + (pad ? '' : 'a ') + meta + (decisivo && !pad ? ' (decisivo)' : '')}</span></div>
+        <div class="reloj" style="margin-top:6px"><span class="per">${pad || t.deporte === 'voleibol' ? 'Sets' : 'Juegos'} ${m[p.local]} - ${m[p.visita]}</span></div>
         ${anteriores ? `<div style="text-align:center;margin-top:8px">${anteriores}</div>` : ''}
         <div id="infer"></div>
       </div>
@@ -2005,7 +2119,7 @@
         p.tmActivo = null;
         guardar(); vibrar();
         const ss = T.setsDe(p, cfg).filter(s => s.ganador);
-        if (ss.length > antes) { const s = ss[ss.length - 1]; vibrar(true); toast(`Set ${ss.length} para ${nombreEq(s.ganador)}: ${s.l}-${s.v}`, 4000); }
+        if (ss.length > antes) { const s = ss[ss.length - 1]; vibrar(true); toast(`${nomSet} ${ss.length} para ${nombreEq(s.ganador)}: ${s.l}-${s.v}`, 4000); }
         render();
       };
     });
@@ -2022,6 +2136,112 @@
     });
     if ($('#finP')) $('#finP').onclick = () => elegirMvp(p);
     enlazarLinea(p);
+  }
+
+  // ---------- Tejo en vivo ----------
+  const FIG_TEJO = [[1, 'Mano'], [3, 'Mecha'], [6, 'Embocinada'], [9, 'Moñona']];
+  function enVivoTejo(t, p) {
+    const cfg = t.config;
+    const m = mk(p);
+    const meta = cfg.puntosMeta || 27;
+    const conReloj = cfg.minutosTiempo > 0;
+    const dur = conReloj ? cfg.minutosTiempo * 60 : 0;
+    const acabado = conReloj && p.reloj.tiempo === 1 && periodoAcabado(p);
+    const empate = m[p.local] === m[p.visita];
+    let gana = [p.local, p.visita].find(eq => m[eq] >= meta) || null;
+    if (!gana && acabado && !empate) gana = m[p.local] > m[p.visita] ? p.local : p.visita;
+    if (!gana && p.reloj.tiempo > 1) {
+      // Desempate tras el tiempo: gana quien anote primero.
+      const ult = p.eventos.filter(e => e.tipo === 'tejo' && e.tiempo > 1);
+      if (ult.length && !empate) gana = m[p.local] > m[p.visita] ? p.local : p.visita;
+    }
+    const lado = (eq) => `<div class="col"><div class="cab">${esc(nombreEq(eq))}</div>
+      <div class="mini-acc">${FIG_TEJO.map(([v, n]) => `<button class="acc acc-tejo ${v >= 6 ? 'gol' : ''}" data-tj="${v}" data-eq="${eq}" ${gana ? 'disabled' : ''}><span>${n}</span><small>+${v}</small></button>`).join('')}</div></div>`;
+    let controles = '';
+    if (gana) controles = `<div class="tarjeta borde-edit"><h2>¡Gana ${esc(nombreEq(gana))}!</h2><p class="nota" style="margin:0 0 10px">${m[gana] >= meta ? 'Llegó a ' + meta + ' puntos.' : 'Tenía más puntos al terminar el tiempo.'}</p><button class="btn verde ancho" id="finP">Terminar partido</button></div>`;
+    else if (acabado && empate && p.reloj.tiempo === 1) controles = `<div class="tarjeta"><h2>Se acabó el tiempo empatados</h2><p class="nota" style="margin:0 0 10px">Sigue la partida: gana quien anote primero.</p><button class="btn naranja ancho" id="desempate">Seguir hasta la próxima anotación</button></div>`;
+    $view.innerHTML = `
+      <div class="marcador">
+        <div class="equipos">
+          <div class="eqm">${escudo(p.local, 54)}<b>${esc(nombreEq(p.local))}</b></div>
+          <div class="goles">${m[p.local]}<i>:</i>${m[p.visita]}</div>
+          <div class="eqm">${escudo(p.visita, 54)}<b>${esc(nombreEq(p.visita))}</b></div>
+        </div>
+        ${conReloj && p.reloj.tiempo === 1 ? `<div class="reloj">
+          <button class="ajuste" id="ajMenos">−10 s</button>
+          <div><div class="t ${p.reloj.corriendo ? '' : 'parado'}" id="rel">${fmt(dur - transcurrido(p))}</div></div>
+          <button class="play ${p.reloj.corriendo ? 'pausa' : ''}" id="play" ${acabado || gana ? 'disabled' : ''} aria-label="Reloj">${p.reloj.corriendo ? ICO.pausa : ICO.play}</button>
+          <button class="ajuste" id="ajMas">+10 s</button></div>` : ''}
+        <div class="reloj" style="margin-top:6px"><span class="per">${p.reloj.tiempo > 1 ? 'DESEMPATE · gana quien anote' : 'A ' + meta + ' PUNTOS'}</span></div>
+        <div id="infer"></div>
+      </div>
+      ${controles}
+      <div class="botonera">${lado(p.local)}${lado(p.visita)}</div>
+      <button class="btn suave ancho" id="deshacer" ${p.eventos.some(e => e.tipo === 'tejo') ? '' : 'disabled'}>Deshacer la última anotación</button>
+      <div class="seccion">Lo que ha pasado</div>
+      <div class="tarjeta" style="padding:4px 10px">${lineaTiempo(p, true)}</div>`;
+    if (conReloj && p.reloj.tiempo === 1) relojComun(t, p, false);
+    $$('[data-tj]').forEach(b => {
+      b.onclick = () => {
+        const eq = b.dataset.eq, v = parseInt(b.dataset.tj, 10);
+        const nom = FIG_TEJO.find(x => x[0] === v)[1];
+        hojaJugador(p, eq, nom + ' · ' + nombreEq(eq), true, (jid) => {
+          registrar(p, { tipo: 'tejo', valor: v, equipo: eq, jugador: jid });
+          vibrar(v >= 6);
+          if (v === 9) toast('¡Moñona! +9', 2500);
+          render();
+        });
+      };
+    });
+    $('#deshacer').onclick = () => {
+      for (let i = p.eventos.length - 1; i >= 0; i--) if (p.eventos[i].tipo === 'tejo') { p.eventos.splice(i, 1); break; }
+      guardar(); render();
+    };
+    if ($('#desempate')) $('#desempate').onclick = () => { pausar(p); p.reloj.tiempo = 2; guardar(true); render(); };
+    if ($('#finP')) $('#finP').onclick = () => elegirMvp(p);
+    enlazarLinea(p);
+  }
+
+  // ---------- Ajedrez: se anota el resultado de la partida ----------
+  function preAjedrez(t, p) {
+    const B = esc(nombreEq(p.local)), N = esc(nombreEq(p.visita));
+    const elim = T.esEliminatoria(p);
+    $view.innerHTML = `
+      <div class="marcador"><div class="equipos">
+        <div class="eqm">${escudo(p.local, 60)}<b>${B}</b><span class="etq" style="background:#eef2f8;color:#0b0e14">Blancas</span></div>
+        <div class="goles"><i>vs</i></div>
+        <div class="eqm">${escudo(p.visita, 60)}<b>${N}</b><span class="etq" style="background:#0b0e14;color:#eef2f8;border:1px solid var(--linea-2)">Negras</span></div></div></div>
+      <div class="tarjeta"><h2>Resultado de la partida</h2>
+        <div class="resultado-aj">
+          <button class="btn" data-r="1-0"><b>1 - 0</b><span>Ganan blancas</span></button>
+          <button class="btn suave" data-r="tablas"><b>½ - ½</b><span>Tablas</span></button>
+          <button class="btn" data-r="0-1"><b>0 - 1</b><span>Ganan negras</span></button>
+        </div>
+        <details style="margin-top:12px"><summary class="nota">Alguien no se presentó</summary>
+          <div class="fila-btns" style="margin-top:8px"><button class="btn claro" data-wo="0-1">No vino ${B}</button><button class="btn claro" data-wo="1-0">No vino ${N}</button></div></details>
+        ${elim ? '<p class="nota">En eliminación, si hay tablas se pide quién pasa (por la partida de desempate que hagan).</p>' : ''}
+      </div>
+      ${LINK ? '' : `<div class="fila-btns"><button class="btn suave" id="editP">${ICO.lapiz} Editar partida</button><button class="btn suave" id="linkArb">${ICO.pito} Link para el árbitro</button></div>`}`;
+    const guardarRes = (r, wo) => {
+      const cerrar = (pasa) => {
+        p.ajedrez = r; p.wo = !!wo; p.estado = 'finalizado'; p.inicio = p.inicio || Date.now(); p.fin = Date.now();
+        p.penales = null;
+        if (pasa) { p.penales = {}; p.penales[pasa] = 1; p.penales[T.otro(p, pasa)] = 0; p.desempate = true; }
+        terminarPartido(p, false);
+      };
+      if (r === 'tablas' && elim) {
+        abrirHoja(`<h3>¿Quién pasa?</h3><p class="nota" style="margin:0 0 10px">Hubo tablas: elige a quien ganó el desempate.</p>
+          <div class="fila-btns"><button class="btn" data-pasa="${esc(p.local)}">${B}</button><button class="btn" data-pasa="${esc(p.visita)}">${N}</button></div>`, (pn) => {
+          $$('[data-pasa]', pn).forEach(b => { b.onclick = () => { cerrarHoja(); cerrar(b.dataset.pasa); }; });
+        });
+        return;
+      }
+      cerrar(null);
+    };
+    $$('[data-r]').forEach(b => { b.onclick = () => guardarRes(b.dataset.r, false); });
+    $$('[data-wo]').forEach(b => { b.onclick = async () => { if (await confirmar('Se dará la partida por ganada a quien sí se presentó.', 'Confirmar')) guardarRes(b.dataset.wo, true); }; });
+    if ($('#editP')) $('#editP').onclick = () => hojaEditarPartido(p);
+    if ($('#linkArb')) $('#linkArb').onclick = () => hojaLinkArbitro([p.id]);
   }
 
   function expulsar(p, eq, jid, motivo) {
@@ -2051,6 +2271,7 @@
   // Hoja para escoger un jugador (o «sin jugador»); al tocar, guarda.
   function hojaJugador(p, eq, titulo, permiteNinguno, alElegir, arqueros) {
     const e = equipo(eq);
+    if (e && DP.etiquetas(torneo()).modo === 'jugador' && e.jugadores.length === 1) { alElegir(e.jugadores[0].id); return; }
     const sinJ = !e || !e.jugadores.length;
     if (sinJ && !arqueros) { alElegir(null); return; }
     abrirHoja(`<h3>${esc(titulo)}</h3>${gridJugadores(eq, null, { sinNombre: permiteNinguno || sinJ ? 'Sin identificar' : (arqueros ? null : 'Sin identificar'), arqueros: arqueros })}
@@ -2131,6 +2352,30 @@
     terminarPartido(p);
   }
 
+  function resumenAjedrez(t, p) {
+    const posteriores = fasesPosteriores(t, p);
+    $view.innerHTML = `
+      <div class="marcador"><div class="equipos">
+        <div class="eqm">${escudo(p.local, 60)}<b>${esc(nombreEq(p.local))}</b><span class="nota" style="margin:0">Blancas</span></div>
+        <div class="goles" style="font-size:52px">${V.resultadoAjedrez(p)}</div>
+        <div class="eqm">${escudo(p.visita, 60)}<b>${esc(nombreEq(p.visita))}</b><span class="nota" style="margin:0">Negras</span></div></div>
+        ${p.wo ? '<div class="reloj"><span class="per">No se presentó</span></div>' : ''}
+        ${p.desempate && p.penales ? `<div class="reloj"><span class="per">Pasa ${esc(nombreEq(T.ganador(p, t)))} por desempate</span></div>` : ''}</div>
+      <button class="btn claro ancho" id="reabrir">Corregir resultado</button>
+      ${posteriores.empezados ? '<p class="nota">No se puede corregir: la ronda siguiente ya empezó.</p>' : ''}`;
+    const re = $('#reabrir');
+    const siguiente = t.config.formato === 'suizo' && t.partidos.some(x => x.fase === 'liga' && x.jornada > p.jornada);
+    if (posteriores.empezados || siguiente) re.disabled = true;
+    if (siguiente) re.insertAdjacentHTML('afterend', '<p class="nota">Ya se emparejó la ronda siguiente: el resultado no se puede cambiar.</p>');
+    re.onclick = async () => {
+      if (!(await confirmar('La partida vuelve a quedar sin resultado.', 'Corregir'))) return;
+      p.estado = 'pendiente'; p.ajedrez = null; p.wo = false; p.penales = null; p.desempate = false; p.fin = null;
+      for (const x of posteriores.lista) t.partidos.splice(t.partidos.indexOf(x), 1);
+      if (posteriores.lista.length) delete t.llave;
+      guardar(true); render();
+    };
+  }
+
   function terminarPartido(p, rapido) {
     const t = torneo();
     const nuevos = T.avanzarFase(t);
@@ -2147,6 +2392,7 @@
   }
 
   function resumenPartido(t, p) {
+    if (fam() === 'ajedrez') return resumenAjedrez(t, p);
     const m = mk(p);
     const st = (eq) => {
       const ev = p.eventos.filter(e => e.equipo === eq);
@@ -2164,6 +2410,10 @@
       const sum = (eq, n) => p.eventos.filter(e => e.tipo === 'canasta' && e.equipo === eq && e.tiempo === n).reduce((x, e) => x + (e.valor || 0), 0);
       porPeriodo = ns.map(n => fila(per(n), sum(p.local, n), sum(p.visita, n))).join('');
     }
+    if (f === 'tejo') {
+      const fa = T.figurasTejo(p.local, [p]), fb = T.figurasTejo(p.visita, [p]);
+      porPeriodo = fila('Moñonas', fa.monona, fb.monona) + fila('Embocinadas', fa.embocinada, fb.embocinada) + fila('Mechas', fa.mecha, fb.mecha) + fila('Manos', fa.mano, fb.mano);
+    }
     $view.innerHTML = `
       <div class="marcador"><div class="equipos">
         <div class="eqm">${escudo(p.local, 60)}<b>${esc(nombreEq(p.local))}</b></div>
@@ -2174,7 +2424,7 @@
       </div>
       ${p.mvp ? `<div class="tarjeta" style="display:flex;gap:10px;align-items:center"><span class="etq na">Figura</span><b>${esc(nombreJug(p.mvp))}</b></div>` : ''}
       <div class="tabla-wrap" style="margin-bottom:12px"><table class="t"><tbody>
-        ${porPeriodo}${f !== 'voleibol' ? fila('Faltas', a.f, b.f) : ''}${f !== 'baloncesto' ? fila('Amarillas', a.a, b.a) + fila('Rojas', a.r, b.r) : ''}${fila('Tiempos muertos', a.tm, b.tm)}
+        ${porPeriodo}${f !== 'voleibol' && f !== 'tejo' ? fila('Faltas', a.f, b.f) : ''}${f !== 'baloncesto' && f !== 'tejo' ? fila('Amarillas', a.a, b.a) + fila('Rojas', a.r, b.r) : ''}${f !== 'tejo' && (f !== 'voleibol' || t.config.tmPorSet > 0) ? fila('Tiempos muertos', a.tm, b.tm) : ''}
       </tbody></table></div>
       <div class="seccion">Jugadas</div><div class="tarjeta" style="padding:4px 10px">${lineaTiempo(p, false)}</div>
       ${f !== 'goles' ? '' : `<div class="tarjeta"><h2>Arqueros del partido</h2>
@@ -2236,7 +2486,8 @@
     const js = Object.values(T.estadisticasJugadores(t));
     const f = fam();
     const rank = { goleadores: ['goles', 'Goleadores', 'Goles'], asistencias: ['asistencias', 'Asistencias', 'Asist.'], anotadores: ['puntos', 'Anotadores', 'Pts'],
-      lejanos: [t.deporte === 'basket3x3' ? 'v2' : 'v3', t.deporte === 'basket3x3' ? 'Dobles' : 'Triples', 'Cant.'], figuras: ['mvp', 'Figuras', 'Veces'], faltas: ['faltas', 'Faltas', 'Faltas'] };
+      lejanos: [t.deporte === 'basket3x3' ? 'v2' : 'v3', t.deporte === 'basket3x3' ? 'Dobles' : 'Triples', 'Cant.'], figuras: f === 'tejo' ? ['monona', 'Moñonas', 'Moñ.'] : ['mvp', 'Figuras', 'Veces'], faltas: ['faltas', 'Faltas', 'Faltas'],
+      tejistas: ['puntos', 'Tejistas', 'Pts'] };
     if (rank[sub]) {
       const [k, tit, col] = rank[sub];
       titulo = tit; cols = [col]; deJugadores = true;
@@ -2258,11 +2509,15 @@
         for (const x of T.tabla(t, g)) {
           const nom = (g ? g + ' · ' : '') + nombreEq(x.eq);
           if (f === 'voleibol') filas.push({ pos: x.pos, eq: x.eq, nombre: nom, vals: [x.pj, x.pg, x.sg + '-' + x.sp, x.pts] });
+          else if (f === 'ajedrez') filas.push({ pos: x.pos, eq: x.eq, nombre: nom, vals: [x.pj + x.bye, V.num(x.bh1), V.num(x.pts)] });
+          else if (f === 'tejo') filas.push({ pos: x.pos, eq: x.eq, nombre: nom, vals: [x.pj, x.fig.monona + '/' + x.fig.embocinada + '/' + x.fig.mecha, x.pts] });
           else filas.push({ pos: x.pos, eq: x.eq, nombre: nom, vals: [x.pj, (x.dg > 0 ? '+' : '') + x.dg, x.pts] });
         }
       }
-      cols = f === 'voleibol' ? ['PJ', 'G', 'Sets', 'Pts'] : ['PJ', f === 'baloncesto' ? 'Dif' : 'DG', 'Pts'];
+      cols = f === 'voleibol' ? ['PJ', 'G', 'Sets', 'Pts'] : f === 'ajedrez' ? ['PJ', 'Bu-1', 'Pts'] : f === 'tejo' ? ['PJ', 'Moñ/Emb/Mec', 'Pts'] : ['PJ', f === 'baloncesto' ? 'Dif' : 'DG', 'Pts'];
+      if (f === 'ajedrez') titulo = 'Clasificación';
     }
+    if (sub === 'equipos' && (f === 'ajedrez' || f === 'tejo')) { titulo = f === 'ajedrez' ? 'Clasificación' : 'Tabla de posiciones'; }
     if (!filas.length) { toast('Todavía no hay datos para compartir.'); return; }
     const texto = `🏆 ${t.nombre} — ${titulo}\n` + filas.map(f => `${f.pos}. ${f.nombre}${deJugadores ? ' (' + nombreEq(f.eq) + ')' : ''} — ${f.vals.join(' · ')}`).join('\n') + '\n(' + cols.join(' · ') + ')';
     try {
@@ -2343,7 +2598,7 @@
     const num = (id, et, v, min, max) => `<label class="campo">${et}<input id="${id}" type="number" inputmode="numeric" min="${min}" max="${max}" value="${v}"></label>`;
     const otros = db.torneos.filter(x => x.id !== t.id);
     const f = fam();
-    const campos = DP.CAMPOS[f] || [];
+    const campos = DP.camposDe(t.deporte);
     const calHecho = t.partidos.length > 0 || !!t.llave;
     $view.innerHTML = `
       <div class="tarjeta"><h2>Torneo</h2>
@@ -2351,18 +2606,20 @@
         <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">${DP.icono(t.deporte, 22)}<b>${esc(DP.deporte(t.deporte).nombre)}</b></div>
         <p class="nota" style="margin:0 0 10px">${esc(DP.deporte(t.deporte).reglas)}</p>
         <div class="paso-t">Formato ${calHecho ? '(ya hay calendario: rehazlo en Partidos para cambiarlo)' : ''}</div>
-        <div class="chips">${[['liga', 'Todos contra todos'], ['grupos', 'Grupos + eliminación'], ['eliminacion', 'Eliminación directa']].map(([k, n]) => `<button class="chip ${c.formato === k ? 'on' : ''}" data-fmt="${k}" ${calHecho ? 'disabled' : ''}>${n}</button>`).join('')}</div>
-        ${c.formato !== 'eliminacion' ? `<label class="interruptor">Ida y vuelta<input type="checkbox" id="cIda" ${c.vueltas === 2 ? 'checked' : ''} ${calHecho ? 'disabled' : ''}></label>` : ''}
+        <div class="chips">${(f === 'ajedrez' ? [['suizo', 'Sistema suizo'], ['liga', 'Todos contra todos'], ['eliminacion', 'Eliminación directa']] : [['liga', 'Todos contra todos'], ['grupos', 'Grupos + eliminación'], ['eliminacion', 'Eliminación directa']]).map(([k, n]) => `<button class="chip ${c.formato === k ? 'on' : ''}" data-fmt="${k}" ${calHecho ? 'disabled' : ''}>${n}</button>`).join('')}</div>
+        ${c.formato !== 'eliminacion' && c.formato !== 'suizo' ? `<label class="interruptor">Ida y vuelta<input type="checkbox" id="cIda" ${c.vueltas === 2 ? 'checked' : ''} ${calHecho ? 'disabled' : ''}></label>` : ''}
         ${c.formato === 'liga' ? num('cCla', 'Pasan a la fase final (0 = sin fase final; 2, 4, 8 o 16)', c.clasifican, 0, 16) : ''}
         ${c.formato === 'grupos' ? `<div class="dos">${num('cGru', 'Número de grupos', c.grupos, 2, 8)}${num('cPas', 'Pasan por grupo (1, 2 o 4)', c.pasanPorGrupo, 1, 4)}</div>` : ''}
-        <label class="interruptor">Partido por el tercer puesto<input type="checkbox" id="cTer" ${c.tercerPuesto ? 'checked' : ''}></label>
+        ${c.formato === 'suizo' ? '' : `<label class="interruptor">Partido por el tercer puesto<input type="checkbox" id="cTer" ${c.tercerPuesto ? 'checked' : ''}></label>`}
         <div class="paso-t" style="margin-top:10px">Reglas del deporte</div>
         ${campos.map(([k, et, mi, ma]) => num('cf_' + k, et, c[k], mi, ma)).join('')}
         ${f === 'goles' ? `<label class="interruptor">Prórroga en la fase final (si hay empate)<input type="checkbox" id="cPro" ${c.prorroga ? 'checked' : ''}></label>
           <label class="interruptor">Reloj en cuenta regresiva (tiempo efectivo)<input type="checkbox" id="cDesc" ${c.relojDescendente ? 'checked' : ''}></label>
           <div class="dos">${num('cPg', 'Puntos por ganar', c.puntos.g, 1, 5)}${num('cPe', 'Puntos por empatar', c.puntos.e, 0, 3)}</div>` : ''}
-        ${f === 'baloncesto' ? `<div class="dos">${num('cPg', 'Puntos por ganar', c.puntos.g, 1, 5)}${num('cPp', 'Puntos por perder', c.puntos.p, 0, 3)}</div>` : ''}
-        ${f !== 'baloncesto' ? `<div class="dos">${num('cAma', 'Amarillas = 1 fecha (0 = no)', c.amarillasSuspension, 0, 10)}${num('cRoj', 'Fechas por roja', c.fechasRoja, 0, 5)}</div>` : ''}
+        ${f === 'baloncesto' || f === 'tejo' || (f === 'voleibol' && t.deporte !== 'voleibol') ? `<div class="dos">${num('cPg', 'Puntos por ganar', c.puntos.g, 1, 5)}${num('cPp', 'Puntos por perder', c.puntos.p, 0, 3)}</div>` : ''}
+        ${c.marcaSets === 'juegos' ? `<label class="interruptor">Punto de oro en 40-40 (si no, ventaja)<input type="checkbox" id="cOro" ${c.puntoOro !== false ? 'checked' : ''}></label>
+          <label class="interruptor">Tercer set como súper tie-break a 10<input type="checkbox" id="cStb" ${c.superTiebreak ? 'checked' : ''}></label>` : ''}
+        ${f === 'goles' ? `<div class="dos">${num('cAma', 'Amarillas = 1 fecha (0 = no)', c.amarillasSuspension, 0, 10)}${num('cRoj', 'Fechas por roja', c.fechasRoja, 0, 5)}</div>` : ''}
         ${DP.deporte(t.deporte).tipico ? '<p class="nota" style="color:var(--naranja)">Las duraciones de este deporte son valores típicos: ajústalas al reglamento de tu torneo.</p>' : ''}
       </div>
       <div class="tarjeta"><h2>Leer planillas con Gemini</h2>
@@ -2388,7 +2645,7 @@
         <div class="fila-btns"><button class="btn" id="exp">Exportar</button><button class="btn suave" id="imp">Importar</button></div>
       </div>
       <div class="tarjeta"><h2>Torneos</h2>
-        ${otros.map(o => `<button class="eq-fila" data-t="${esc(o.id)}" style="margin-bottom:8px"><div class="nom"><b>${esc(o.nombre)}</b><span>${o.equipos.length} equipos</span></div>${ICO.chev}</button>`).join('')}
+        ${otros.map(o => `<button class="eq-fila" data-t="${esc(o.id)}" style="margin-bottom:8px">${DP.icono(o.deporte, 26)}<div class="nom"><b>${esc(o.nombre)}</b><span>${esc(DP.deporte(o.deporte).nombre)} · ${o.equipos.length} ${DP.etiquetas(o).varios}</span></div>${ICO.chev}</button>`).join('')}
         <div class="fila-btns"><button class="btn suave" id="nuevoT">${ICO.mas} Nuevo torneo</button><button class="btn rojo" id="delT">${ICO.borrar} Borrar este</button></div>
       </div>
       <p class="nota" style="text-align:center">Pitazo · tus datos se guardan solo en este celular.</p>`;
@@ -2406,9 +2663,12 @@
       if ($('#cPg')) c.puntos.g = entero('cPg', 1, 5, c.puntos.g);
       if ($('#cPe')) c.puntos.e = entero('cPe', 0, 3, c.puntos.e);
       if ($('#cPp')) c.puntos.p = entero('cPp', 0, 3, c.puntos.p);
+      if (f === 'voleibol' && t.deporte !== 'voleibol') { c.puntos.g5 = c.puntos.g; c.puntos.p5 = c.puntos.p; }
+      if ($('#cOro')) c.puntoOro = $('#cOro').checked;
+      if ($('#cStb')) c.superTiebreak = $('#cStb').checked;
       if ($('#cPro')) c.prorroga = $('#cPro').checked;
       if ($('#cDesc')) c.relojDescendente = $('#cDesc').checked;
-      c.tercerPuesto = $('#cTer').checked;
+      if ($('#cTer')) c.tercerPuesto = $('#cTer').checked;
       $sub.textContent = t.nombre; guardar();
     };
     $$('#view input:not(#gKey)').forEach(i => { i.onchange = () => { aplicar(); if (i.id === 'cCla' || i.id === 'cPas' || i.id === 'cGru') render(); }; });

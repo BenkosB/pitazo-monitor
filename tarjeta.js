@@ -28,7 +28,7 @@
         id: p.id, rival: rival, gf: m[eid], gc: m[rival], vivo: p.estado === 'envivo',
         res: p.estado !== 'finalizado' ? '' : g === eid ? 'G' : g ? 'P' : 'E',
         goles: ev.filter(e => e.tipo === 'gol').length,
-        puntos: ev.filter(e => e.tipo === 'canasta').reduce((s, e) => s + (e.valor || 0), 0),
+        puntos: ev.filter(e => e.tipo === 'canasta' || e.tipo === 'tejo').reduce((s, e) => s + (e.valor || 0), 0),
         triples: ev.filter(e => e.tipo === 'canasta' && e.valor === 3).length,
         asist: p.eventos.filter(e => e.tipo === 'gol' && e.asistencia === jid).length,
         amarillas: ev.filter(e => e.tipo === 'amarilla').length, rojas: ev.filter(e => e.tipo === 'roja').length,
@@ -42,17 +42,20 @@
     if (!b) return null;
     const j = b.jugador, e = b.equipo, fam = D.familia(t);
     const todas = T.estadisticasJugadores(t);
-    const s = todas[jid] || { goles: 0, asistencias: 0, amarillas: 0, rojas: 0, faltas: 0, mvp: 0, pjArquero: 0, recibidos: 0, invictas: 0, puntos: 0, v1: 0, v2: 0, v3: 0, penales: 0 };
+    const s = todas[jid] || { goles: 0, asistencias: 0, amarillas: 0, rojas: 0, faltas: 0, mvp: 0, pjArquero: 0, recibidos: 0, invictas: 0, puntos: 0, v1: 0, v2: 0, v3: 0, penales: 0, mano: 0, mecha: 0, embocinada: 0, monona: 0 };
     const hist = historial(t, jid, e.id);
     const fin = hist.filter(h => h.res);
     const pj = hist.length;
     const ganados = fin.filter(h => h.res === 'G').length;
+    const info0 = { tablas: fin.filter(h => h.res === 'E').length };
     const campeon = T.campeon(t) === e.id;
     const arquero = fam === 'goles' && (s.pjArquero > 0 || j.arquero);
     const tarj = s.amarillas + s.rojas;
 
     let v;
-    if (fam === 'baloncesto') v = 52 + Math.min(30, (s.puntos / Math.max(pj, 1)) * 1.6) + Math.min(6, s.v3 * 0.6) + s.mvp * 3 - Math.min(6, s.faltas * 0.3);
+    if (fam === 'ajedrez') v = 55 + (pj ? ((ganados + (info0.tablas || 0) * 0.5) / pj) * 30 : 0);
+    else if (fam === 'tejo') v = 52 + Math.min(18, (s.puntos / Math.max(pj, 1)) * 0.9) + s.monona * 2 + s.embocinada * 0.8 + s.mvp * 3;
+    else if (fam === 'baloncesto') v = 52 + Math.min(30, (s.puntos / Math.max(pj, 1)) * 1.6) + Math.min(6, s.v3 * 0.6) + s.mvp * 3 - Math.min(6, s.faltas * 0.3);
     else if (fam === 'voleibol') v = 56 + (pj ? (ganados / pj) * 18 : 0) + s.mvp * 5 - tarj * 2;
     else if (arquero && s.pjArquero > 0) v = 56 + Math.max(0, 22 - (s.recibidos / s.pjArquero) * 5) + s.invictas * 3 + s.mvp * 3 + s.goles * 2 - tarj * 1.5;
     else v = 52 + Math.min(24, ((s.goles * 4 + s.asistencias * 3) / Math.max(pj, 1)) * 5) + Math.min(10, s.goles + s.asistencias * 0.5) + s.mvp * 3 - s.amarillas - s.rojas * 4;
@@ -61,9 +64,11 @@
     if (campeon) v += 3;
     v = Math.round(lim(v, 40, 99));
 
-    const posicion = fam === 'goles' ? (arquero ? 'ARQ' : 'JUG') : fam === 'baloncesto' ? 'BAL' : 'VOL';
+    const posicion = fam === 'goles' ? (arquero ? 'ARQ' : 'JUG') : fam === 'baloncesto' ? 'BAL' : fam === 'tejo' ? 'TEJ' : fam === 'ajedrez' ? 'AJD' : t.deporte === 'voleibol' ? 'VOL' : t.deporte === 'padel' ? 'PÁD' : t.deporte === 'badminton' ? 'BÁD' : 'TM';
     let atributos;
-    if (fam === 'baloncesto') atributos = [['PTS', s.puntos], ['PJ', pj], ['PPP', pj ? (s.puntos / pj).toFixed(1) : '0'], [t.deporte === 'basket3x3' ? 'DOB' : 'TRI', t.deporte === 'basket3x3' ? s.v2 : s.v3], ['MVP', s.mvp], ['FAL', s.faltas]];
+    if (fam === 'ajedrez') atributos = [['PJ', pj], ['GAN', ganados], ['TAB', info0.tablas], ['PER', fin.length - ganados - info0.tablas], ['%', pj ? Math.round((ganados + info0.tablas * 0.5) / pj * 100) : 0], ['RON', pj]];
+    else if (fam === 'tejo') atributos = [['PTS', s.puntos], ['MOÑ', s.monona], ['EMB', s.embocinada], ['MEC', s.mecha], ['MAN', s.mano], ['PJ', pj]];
+    else if (fam === 'baloncesto') atributos = [['PTS', s.puntos], ['PJ', pj], ['PPP', pj ? (s.puntos / pj).toFixed(1) : '0'], [t.deporte === 'basket3x3' ? 'DOB' : 'TRI', t.deporte === 'basket3x3' ? s.v2 : s.v3], ['MVP', s.mvp], ['FAL', s.faltas]];
     else if (fam === 'voleibol') atributos = [['PJ', pj], ['GAN', ganados], ['MVP', s.mvp], ['AMA', s.amarillas], ['ROJ', s.rojas], ['%G', pj ? Math.round(ganados / pj * 100) : 0]];
     else if (arquero) atributos = [['PJ', s.pjArquero || pj], ['REC', s.recibidos], ['INV', s.invictas], ['PRM', s.pjArquero ? (s.recibidos / s.pjArquero).toFixed(1) : '0'], ['MVP', s.mvp], ['GOL', s.goles]];
     else atributos = [['GOL', s.goles], ['ASI', s.asistencias], ['PJ', pj], ['MVP', s.mvp], ['AMA', s.amarillas], ['ROJ', s.rojas]];
@@ -92,13 +97,25 @@
       add('anotador', 'Anotador', '50 puntos en el torneo', '💯', s.puntos >= 50);
       add('triplista', 'Francotirador', t.deporte === 'basket3x3' ? '5 dobles de larga distancia' : '5 triples', '🎯', (t.deporte === 'basket3x3' ? s.v2 : s.v3) >= 5);
       add('maximo', 'Máximo anotador', 'Líder de puntos', '👑', s.puntos > 0 && s.puntos === maxDe('puntos'));
+    } else if (fam === 'tejo') {
+      add('mecha', 'Primera mecha', 'Reventar una mecha', '💥', s.mecha >= 1);
+      add('embocinada', 'Embocinada', 'Meter el tejo en el bocín', '🎯', s.embocinada >= 1);
+      add('monona', 'Moñona', 'Mecha y embocinada a la vez', '🔥', s.monona >= 1);
+      add('monona3', 'Rey de la moñona', '3 moñonas', '👑', s.monona >= 3);
+      add('maximo', 'Máximo tejista', 'Líder de puntos', '🏅', s.puntos > 0 && s.puntos === maxDe('puntos'));
+    } else if (fam === 'ajedrez') {
+      add('debut', 'Primera victoria', 'Ganar una partida', '♟️', ganados >= 1);
+      add('racha', 'Racha', 'Ganar 3 partidas', '📈', ganados >= 3);
+      add('invicto', 'Invicto', '4 partidas sin perder', '🛡️', fin.length >= 4 && fin.every(h => h.res !== 'P'));
     } else {
       add('debut', 'Debut', 'Jugar un partido', '🏐', pj >= 1);
       add('racha', 'Racha', 'Ganar 3 partidos', '📈', ganados >= 3);
     }
-    add('mvp', 'Figura', 'Ser la figura de un partido', '⭐', s.mvp >= 1);
-    add('mvp3', 'Estrella', 'Figura 3 veces', '🌟', s.mvp >= 3);
-    add('limpio', 'Juego limpio', '4 partidos sin tarjetas', '🕊️', fin.length >= 4 && tarj === 0);
+    if (fam !== 'ajedrez') {
+      add('mvp', 'Figura', 'Ser la figura de un partido', '⭐', s.mvp >= 1);
+      add('mvp3', 'Estrella', 'Figura 3 veces', '🌟', s.mvp >= 3);
+      if (fam !== 'tejo') add('limpio', 'Juego limpio', '4 partidos sin tarjetas', '🕊️', fin.length >= 4 && tarj === 0);
+    }
     add('campeon', 'Campeón', 'Ganar el torneo', '🏆', campeon);
 
     return { jugador: j, equipo: e, fam, stats: s, pj, ganados, valoracion: v, nivel: nivelDe(v), posicion, atributos, logros: L, historial: hist, campeon, torneo: t.nombre };
@@ -226,12 +243,14 @@
     const ok = info.logros.filter(l => l.ok).length;
     const filas = [];
     if (fam === 'baloncesto') filas.push(['Puntos', s.puntos], ['Tiros libres', s.v1], ['Dobles', s.v2], ['Triples', s.v3], ['Faltas', s.faltas]);
+    else if (fam === 'tejo') filas.push(['Puntos', s.puntos], ['Moñonas', s.monona], ['Embocinadas', s.embocinada], ['Mechas', s.mecha], ['Manos', s.mano]);
     else if (fam === 'goles') {
       filas.push(['Goles', s.goles], ['De penal', s.penales || 0], ['Asistencias', s.asistencias]);
       if (s.pjArquero) filas.push(['Partidos en el arco', s.pjArquero], ['Goles recibidos', s.recibidos], ['Vallas invictas', s.invictas]);
       filas.push(['Faltas', s.faltas]);
     }
-    filas.push(['Partidos del equipo', info.pj], ['Figura del partido', s.mvp], ['Amarillas', s.amarillas], ['Rojas', s.rojas]);
+    if (fam === 'ajedrez') filas.push(['Partidas', info.pj], ['Ganadas', info.ganados], ['Tablas', info.historial.filter(h => h.res === 'E').length]);
+    else filas.push(['Partidos del equipo', info.pj], ['Figura del partido', s.mvp], ['Amarillas', s.amarillas], ['Rojas', s.rojas]);
     const linea = (h) => {
       const bits = [];
       if (h.goles) bits.push(h.goles + (h.goles === 1 ? ' gol' : ' goles'));
@@ -249,7 +268,7 @@
       <div class="seccion">Estadísticas</div>
       <div class="tabla-wrap"><table class="t"><tbody>${filas.map(f => `<tr><td class="izq">${esc(f[0])}</td><td class="pts">${f[1]}</td></tr>`).join('')}</tbody></table></div>
       ${info.historial.length ? `<div class="seccion">Partidos</div><div class="tarjeta" style="padding:4px 10px">${info.historial.slice().reverse().map(linea).join('')}</div>` : ''}
-      <p class="nota">La valoración sale de lo registrado en este torneo: ${fam === 'goles' ? 'goles, asistencias, vallas invictas, figuras y tarjetas' : fam === 'baloncesto' ? 'puntos por partido, triples, figuras y faltas' : 'partidos ganados, figuras y tarjetas'}. Niveles: bronce, plata (60), oro (70) y élite (80).</p>`;
+      <p class="nota">La valoración sale de lo registrado en este torneo: ${fam === 'goles' ? 'goles, asistencias, vallas invictas, figuras y tarjetas' : fam === 'baloncesto' ? 'puntos por partido, triples, figuras y faltas' : fam === 'tejo' ? 'puntos por partido, moñonas, embocinadas y figuras' : fam === 'ajedrez' ? 'porcentaje de puntos (victorias y tablas)' : 'partidos ganados, figuras y tarjetas'}. Niveles: bronce, plata (60), oro (70) y élite (80).</p>`;
   }
 
   global.Tarjeta = { datos, imagen, recortarFoto, perfilHTML, NIVELES };

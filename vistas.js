@@ -19,14 +19,16 @@
   function fam(t) { return D.familia(t); }
 
   function nombreFase(p) {
-    if (p.fase === 'liga') return (p.grupo ? 'Grupo ' + p.grupo + ' · ' : '') + 'Jornada ' + p.jornada;
+    if (p.fase === 'liga') return (p.grupo ? 'Grupo ' + p.grupo + ' · ' : '') + (p.suizo ? 'Ronda ' : 'Jornada ') + p.jornada;
     return FASE[p.fase] + (['dieciseisavos', 'octavos', 'cuartos', 'semi'].indexOf(p.fase) >= 0 ? ' ' + p.jornada : '');
   }
 
   // Etiqueta del periodo: 1T/2T y PR (goles), 1C…4C y PR (baloncesto), Set n (voleibol).
   function per(t, tiempo) {
     const f = fam(t), n = t.config.periodos || 2;
-    if (f === 'voleibol') return 'Set ' + tiempo;
+    if (f === 'voleibol') return (t.config.marcaSets === 'juegos' || t.deporte === 'voleibol' ? 'Set ' : 'Juego ') + tiempo;
+    if (f === 'tejo') return tiempo > 1 ? 'Desempate' : 'Partida';
+    if (f === 'ajedrez') return 'Partida';
     if (tiempo > n) return 'PR' + (n === 1 && f === 'baloncesto' ? '' : (tiempo - n));
     if (f === 'baloncesto') return n === 1 ? 'Tiempo' : tiempo + 'C';
     return tiempo + 'T';
@@ -48,7 +50,16 @@
   }
 
   function detalleSets(t, p) {
-    return T.setsDe(p, t.config).filter(s => s.l || s.v).map(s => s.l + '-' + s.v).join(' · ');
+    return T.setsDe(p, t.config).filter(s => s.l || s.v).map(s => s.l + '-' + s.v + (s.tb ? ' (' + Math.min(s.tb[0], s.tb[1]) + ')' : '') + (s.stb ? ' STB' : '')).join(' · ');
+  }
+  // Puntos con medios (ajedrez): 0.5 → ½, 1.5 → 1½.
+  function num(x) {
+    if (typeof x !== 'number' || Number.isInteger(x)) return String(x);
+    const e = Math.floor(x);
+    return (e ? e : '') + '½';
+  }
+  function resultadoAjedrez(p) {
+    return p.ajedrez === '1-0' ? '1 - 0' : p.ajedrez === '0-1' ? '0 - 1' : p.ajedrez === 'tablas' ? '½ - ½' : 'vs';
   }
 
   // Tarjeta de un partido. attr: nombre del atributo con el id (data-partido, data-ver, data-editar).
@@ -56,11 +67,13 @@
     const t = ctx.t, esc = ctx.esc;
     const m = T.marcador(p, t);
     const g = T.ganador(p, t);
-    const res = p.estado === 'pendiente' ? 'vs' : `${m[p.local]} - ${m[p.visita]}`;
+    const res = p.estado === 'pendiente' ? 'vs' : fam(t) === 'ajedrez' ? resultadoAjedrez(p) : `${m[p.local]} - ${m[p.visita]}`;
     const est = p.estado === 'envivo' ? '● En juego' : p.estado === 'finalizado' ? 'Final' : nombreFase(p);
     let sub = '';
-    if (p.penales) sub = `<div class="pen">Penales ${p.penales[p.local]}-${p.penales[p.visita]}</div>`;
+    if (p.penales && p.desempate) sub = `<div class="pen">Pasa por desempate</div>`;
+    else if (p.penales) sub = `<div class="pen">Penales ${p.penales[p.local]}-${p.penales[p.visita]}</div>`;
     else if (fam(t) === 'voleibol' && p.estado !== 'pendiente') sub = `<div class="pen">${esc(detalleSets(t, p))}</div>`;
+    else if (fam(t) === 'ajedrez' && p.estado === 'finalizado' && p.wo) sub = '<div class="pen">No se presentó</div>';
     const cuando = [fechaTxt(p.fecha), p.lugar].filter(Boolean).join(' · ');
     return `<button class="partido ${p.estado === 'envivo' ? 'vivo' : ''} ${extraClase || ''}" ${attr}="${esc(p.id)}">
       <div class="lado ${g === p.local ? 'gana' : ''}">${ctx.escudo(p.local, 30)}<b>${esc(ctx.nombreEq(p.local))}</b></div>
@@ -72,7 +85,9 @@
   function subtablas(t) {
     const f = fam(t);
     if (f === 'baloncesto') return { posiciones: 'Posiciones', anotadores: 'Anotadores', lejanos: t.deporte === 'basket3x3' ? 'Dobles' : 'Triples', faltas: 'Faltas', figuras: 'Figuras', equipos: 'Equipos' };
-    if (f === 'voleibol') return { posiciones: 'Posiciones', disciplina: 'Disciplina', figuras: 'Figuras', equipos: 'Equipos' };
+    if (f === 'voleibol') return { posiciones: 'Posiciones', disciplina: 'Disciplina', figuras: 'Figuras', equipos: t.config.participante === 'equipo' ? 'Equipos' : 'Resumen' };
+    if (f === 'tejo') return { posiciones: 'Posiciones', tejistas: t.config.participante === 'jugador' ? 'Puntos' : 'Tejistas', figuras: 'Figuras', equipos: 'Resumen' };
+    if (f === 'ajedrez') return { posiciones: 'Clasificación', equipos: 'Resultados' };
     return { posiciones: 'Posiciones', goleadores: 'Goleadores', asistencias: 'Asistencias', arqueros: 'Valla menos vencida', disciplina: 'Juego limpio', figuras: 'Figuras', equipos: 'Equipos' };
   }
 
@@ -82,10 +97,18 @@
   function tablaHTML(ctx, filas, corte) {
     const t = ctx.t, esc = ctx.esc, f = fam(t);
     const eqc = (id) => `<td class="izq"><div class="eqc">${ctx.escudo(id, 22)}<span>${esc(ctx.nombreEq(id))}</span></div></td>`;
+    const quien = D.etiquetas(t).Uno;
     const clase = (x) => `${corte ? (x.pos <= corte ? 'clasif' : 'fuera') : ''} ${corte && x.pos === corte && filas.length > corte ? 'corte' : ''}`;
     let cab, fila;
-    if (f === 'voleibol') {
-      cab = '<th>PJ</th><th>G</th><th>P</th><th>Sets</th><th>Puntos</th><th>Pts</th><th>Últimos</th>';
+    if (f === 'ajedrez') {
+      cab = '<th>PJ</th><th>G</th><th>T</th><th>P</th><th>Pts</th><th>Bu-1</th><th>Bu</th><th>SB</th>';
+      fila = (x) => `<td>${x.pj + x.bye}</td><td>${x.pg}</td><td>${x.pe}</td><td>${x.pp}</td><td class="pts">${num(x.pts)}</td><td>${num(x.bh1)}</td><td>${num(x.bh)}</td><td>${num(x.sb)}</td>`;
+    } else if (f === 'tejo') {
+      cab = '<th>PJ</th><th>G</th><th>P</th><th>Moñ.</th><th>Emb.</th><th>Mech.</th><th>PF</th><th>PC</th><th>Pts</th>';
+      fila = (x) => `<td>${x.pj}</td><td>${x.pg}</td><td>${x.pp}</td><td>${x.fig.monona}</td><td>${x.fig.embocinada}</td><td>${x.fig.mecha}</td><td>${x.gf}</td><td>${x.gc}</td><td class="pts">${x.pts}</td>`;
+    } else if (f === 'voleibol') {
+      const jg = t.config.marcaSets === 'juegos';
+      cab = `<th>PJ</th><th>G</th><th>P</th><th>Sets</th><th>${jg ? 'Juegos' : 'Puntos'}</th><th>Pts</th><th>Últimos</th>`;
       fila = (x) => `<td>${x.pj}</td><td>${x.pg}</td><td>${x.pp}</td><td>${x.sg}-${x.sp}</td><td>${x.gf}-${x.gc}</td><td class="pts">${x.pts}</td><td>${forma(x)}</td>`;
     } else if (f === 'baloncesto') {
       cab = '<th>PJ</th><th>G</th><th>P</th><th>PF</th><th>PC</th><th>Dif</th><th>Pts</th><th>Últimos</th>';
@@ -94,12 +117,15 @@
       cab = '<th>PJ</th><th>G</th><th>E</th><th>P</th><th>GF</th><th>GC</th><th>DG</th><th>Pts</th><th>Últimos</th>';
       fila = (x) => `<td>${x.pj}</td><td>${x.pg}</td><td>${x.pe}</td><td>${x.pp}</td><td>${x.gf}</td><td>${x.gc}</td><td>${signo(x.dg)}</td><td class="pts">${x.pts}</td><td>${forma(x)}</td>`;
     }
-    return `<div class="tabla-wrap"><table class="t"><thead><tr><th>#</th><th class="izq">Equipo</th>${cab}</tr></thead><tbody>` +
+    return `<div class="tabla-wrap"><table class="t"><thead><tr><th>#</th><th class="izq">${quien}</th>${cab}</tr></thead><tbody>` +
       filas.map(x => `<tr class="${clase(x)}"><td class="pos">${x.pos}</td>${eqc(x.eq)}${fila(x)}</tr>`).join('') + '</tbody></table></div>';
   }
 
   function notaPuntos(t) {
     const f = fam(t), p = t.config.puntos;
+    if (f === 'ajedrez') return 'Victoria 1, tablas ½, derrota 0; ronda libre 1. Desempate: Buchholz menos el peor rival (Bu-1), Buchholz (Bu: suma de los puntos de los rivales), Sonneborn-Berger (SB: puntos de los rivales ganados y la mitad de los empatados) y victorias.';
+    if (f === 'tejo') return `Puntos: ${p.g} por ganar y ${p.p} por perder. Desempate: más moñonas, embocinadas y mechas, más puntos a favor (PF), menos en contra (PC) y diferencia.`;
+    if (f === 'voleibol' && t.deporte !== 'voleibol') return `Puntos: ${p.g} por ganar y ${p.p} por perder. Desempate: partidos ganados, relación de sets, relación de ${t.config.marcaSets === 'juegos' ? 'juegos' : 'puntos'} y resultado entre ellos.`;
     if (f === 'voleibol') return `Orden: partidos ganados, puntos (ganar sin llegar al set decisivo ${p.g}; en el decisivo ${p.g5 != null ? p.g5 : 2} al ganador y ${p.p5 != null ? p.p5 : 1} al perdedor), relación de sets, relación de puntos y juego limpio.`;
     if (f === 'baloncesto') return `Puntos: ${p.g} por ganar y ${p.p} por perder. Desempate: resultado entre ellos, diferencia, puntos a favor y juego limpio (menos tarjetas y menos faltas).`;
     return `Puntos: ganar ${p.g}, empatar ${p.e}. Desempate: diferencia de gol, goles a favor, resultado entre ellos y juego limpio: menos tarjetas (amarilla 1, roja 3) y, si siguen iguales, menos faltas acumuladas.`;
@@ -186,6 +212,25 @@
       }
       return h;
     }
+    if (sub === 'tejistas') {
+      return ranking(ctx, js.filter(s => s.puntos > 0).sort((a, b) => b.puntos - a.puntos || b.monona - a.monona), 'puntos',
+        [['Pts', s => s.puntos, 'pts'], ['Moñ.', s => s.monona], ['Emb.', s => s.embocinada], ['Mech.', s => s.mecha], ['Mano', s => s.mano]]);
+    }
+    if (sub === 'figuras' && f === 'tejo') {
+      const l = js.filter(s => s.monona || s.embocinada || s.mecha).map(s => Object.assign({ fig: s.monona * 100 + s.embocinada * 10 + s.mecha }, s)).sort((a, b) => b.fig - a.fig);
+      return ranking(ctx, l, 'fig', [['Moñonas', s => s.monona, 'pts'], ['Embocinadas', s => s.embocinada], ['Mechas', s => s.mecha]]) + '<p class="nota">Moñona 9 puntos, embocinada 6, mecha 3 y mano 1.</p>';
+    }
+    if (sub === 'equipos' && f === 'ajedrez') {
+      const ps = t.partidos.filter(p => p.estado === 'finalizado').sort((a, b) => b.jornada - a.jornada);
+      if (!ps.length) return '<div class="vacio-msg">Todavía no hay partidas terminadas.</div>';
+      return `<div class="tabla-wrap"><table class="t"><thead><tr><th>Ronda</th><th class="izq">Blancas</th><th>Resultado</th><th class="izq">Negras</th></tr></thead><tbody>` +
+        ps.map(p => `<tr><td class="pos">${p.jornada}</td><td class="izq">${esc(ctx.nombreEq(p.local))}</td><td class="pts">${resultadoAjedrez(p)}${p.wo ? '<small style="display:block;font-size:11px">no se presentó</small>' : ''}</td><td class="izq">${esc(ctx.nombreEq(p.visita))}</td></tr>`).join('') + '</tbody></table></div>';
+    }
+    if (sub === 'equipos' && f === 'tejo') {
+      const tb = T.tabla(t);
+      return `<div class="tabla-wrap"><table class="t"><thead><tr><th class="izq">${D.etiquetas(t).Uno}</th><th>PJ</th><th>Manos</th><th>Mechas</th><th>Emb.</th><th>Moñ.</th><th>PF</th></tr></thead><tbody>` +
+        tb.map(x => { const fg = T.figurasTejo(x.eq, t.partidos.filter(p => p.estado === 'finalizado')); return `<tr><td class="izq"><div class="eqc">${ctx.escudo(x.eq, 20)}<span>${esc(ctx.nombreEq(x.eq))}</span></div></td><td>${x.pj}</td><td>${fg.mano}</td><td>${fg.mecha}</td><td>${fg.embocinada}</td><td>${fg.monona}</td><td class="pts">${x.gf}</td></tr>`; }).join('') + '</tbody></table></div>';
+    }
     if (sub === 'anotadores') {
       return ranking(ctx, js.filter(s => s.puntos > 0).sort((a, b) => b.puntos - a.puntos), 'puntos',
         [['Pts', s => s.puntos, 'pts'], t.deporte === 'basket3x3' ? ['1', s => s.v1] : ['TL', s => s.v1], ['2', s => s.v2]].concat(t.deporte === 'basket3x3' ? [] : [['3', s => s.v3]]));
@@ -241,7 +286,7 @@
   // ---------- Línea de tiempo ----------
   function iconoEv(e) {
     if (e.tipo === 'gol' || e.tipo === 'autogol') return ICO.balon;
-    if (e.tipo === 'canasta') return `<b style="font-family:var(--disp);color:var(--naranja)">+${e.valor || 0}</b>`;
+    if (e.tipo === 'canasta' || e.tipo === 'tejo') return `<b style="font-family:var(--disp);color:var(--naranja)">+${e.valor || 0}</b>`;
     if (e.tipo === 'amarilla') return '<span class="tarj a"></span>';
     if (e.tipo === 'roja') return '<span class="tarj r"></span>';
     if (e.tipo === 'tiempomuerto') return ICO.reloj;
@@ -255,6 +300,7 @@
       case 'gol': return `<b>Gol</b> ${e.rapido ? '' : nj(e.jugador)} ${e.modo && MOD[e.modo] ? MOD[e.modo] : ''}${e.asistencia ? `<small>Asistencia: ${nj(e.asistencia)}</small>` : ''}`;
       case 'autogol': return `<b>Autogol</b> ${nj(e.jugador)}`;
       case 'canasta': return e.rapido ? `<b>${e.valor} puntos</b>` : `<b>${e.valor === 1 && ctx.t.deporte !== 'basket3x3' ? 'Tiro libre' : 'Canasta de ' + e.valor}</b> ${nj(e.jugador)}`;
+      case 'tejo': return e.rapido ? `<b>${e.valor} puntos</b>` : `<b>${({ 1: 'Mano', 3: 'Mecha', 6: 'Embocinada', 9: 'Moñona' })[e.valor] || '+' + e.valor}</b> ${e.jugador ? nj(e.jugador) : ''}`;
       case 'falta': return `Falta ${e.jugador ? nj(e.jugador) : ''}`;
       case 'amarilla': return `Amarilla ${nj(e.jugador)}`;
       case 'roja': return `<b>Roja</b> ${nj(e.jugador)}${e.motivo === 'dobleamarilla' ? '<small>Doble amarilla</small>' : ''}`;
@@ -267,13 +313,13 @@
     const t = ctx.t;
     const ev = p.eventos.filter(e => e.tipo !== 'punto').sort((a, b) => ((b.abs || 0) - (a.abs || 0)) || ((b.ts || 0) - (a.ts || 0)));
     if (!ev.length) return '<p class="nota" style="padding:10px 0">Aún no hay jugadas registradas.</p>';
-    const vole = fam(t) === 'voleibol';
+    const vole = fam(t) === 'voleibol' || (fam(t) === 'tejo' && !(t.config.minutosTiempo > 0));
     return `<ul class="linea-t">${ev.map(e => `<li class="${e.equipo === p.visita ? 'der' : ''}" ${editable ? `data-ev="${ctx.esc(e.id)}"` : ''}>
       <span class="min">${e.rapido ? '' : per(t, e.tiempo || 1) + (vole ? '' : ' ' + ctx.fmt(e.seg || 0))}</span><span class="ico">${iconoEv(e)}</span>
       <span class="txt">${textoEv(ctx, e)}<small>${ctx.esc(ctx.nombreEq(e.equipo))}</small></span>${ctx.escudo(e.equipo, 18)}</li>`).join('')}</ul>`;
   }
 
-  const api = { FASE, RANGO, nombreFase, per, ordenados, fechaTxt, detalleSets, tarjetaPartido, subtablas, tablasHTML,
+  const api = { FASE, RANGO, nombreFase, per, ordenados, fechaTxt, detalleSets, num, resultadoAjedrez, tarjetaPartido, subtablas, tablasHTML,
     posicionesHTML, llaveHTML, ranking, iconoEv, textoEv, lineaTiempo, notaPuntos };
   global.Vistas = api;
 })(window);

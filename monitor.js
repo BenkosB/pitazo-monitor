@@ -104,7 +104,8 @@
     const def = T.configDefecto(d.deporte), c = d.config || {};
     const cfg = {};
     for (const k in def) cfg[k] = typeof def[k] === 'number' ? num(c[k], def[k]) : typeof def[k] === 'boolean' ? !!(k in c ? c[k] : def[k]) : def[k];
-    cfg.formato = ['liga', 'grupos', 'eliminacion'].indexOf(c.formato) >= 0 ? c.formato : 'liga';
+    cfg.formato = ['liga', 'grupos', 'eliminacion', 'suizo'].indexOf(c.formato) >= 0 ? c.formato : 'liga';
+    cfg.participante = ['equipo', 'pareja', 'jugador'].indexOf(c.participante) >= 0 ? c.participante : (def.participante || 'equipo');
     const pd = def.puntos || {}, pc = c.puntos || {};
     cfg.puntos = {};
     for (const k in pd) cfg.puntos[k] = num(pc[k], pd[k]);
@@ -135,7 +136,10 @@
       if (Array.isArray(p.setsManual)) p.setsManual = p.setsManual.filter(x => Array.isArray(x)).map(x => [num(x[0], 0), num(x[1], 0)]); else delete p.setsManual;
       if (p.fecha && typeof p.fecha !== 'string') p.fecha = '';
       if (p.lugar) p.lugar = String(p.lugar);
+      p.ajedrez = ['1-0', '0-1', 'tablas'].indexOf(p.ajedrez) >= 0 ? p.ajedrez : null;
+      p.wo = !!p.wo; p.suizo = !!p.suizo; p.desempate = !!p.desempate;
     }
+    d.byes = Array.isArray(d.byes) ? d.byes.filter(b => b && typeof b.equipo === 'string').map(b => ({ ronda: Math.round(num(b.ronda, 1)), equipo: b.equipo })) : [];
     if (d.llave && Array.isArray(d.llave.rondas) && Array.isArray(d.llave.primera)) {
       d.llave = { rondas: d.llave.rondas.filter(r => RANGO[r] !== undefined), primera: d.llave.primera.map(x => Array.isArray(x) ? [typeof x[0] === 'string' ? x[0] : null, typeof x[1] === 'string' ? x[1] : null] : [null, null]) };
     } else delete d.llave;
@@ -253,7 +257,9 @@
     clearInterval(tTick); tTick = null;
     document.body.classList.toggle('sin-torneo', !t);
     $$('#tabs button').forEach(b => b.classList.toggle('activo', b.dataset.tab === nav.tab));
-    if (!t) { cabecera('Pitazo Monitor', 'Torneos de fútbol sala en vivo'); vistaCodigo(); pintarEstado(); return; }
+    const tabEq = $('#tabs [data-tab="equipos"]');
+    if (tabEq && tabEq.lastChild) tabEq.lastChild.textContent = t ? DP.etiquetas(t).Varios : 'Equipos';
+    if (!t) { cabecera('Pitazo Monitor', 'Torneos en vivo'); vistaCodigo(); pintarEstado(); return; }
     const arriba = nav.pila[nav.pila.length - 1];
     if (arriba && arriba.tipo === 'partido') vistaPartido(arriba.id);
     else if (arriba && arriba.tipo === 'equipo') vistaEquipo(arriba.id);
@@ -325,12 +331,15 @@
       const sets = T.setsDe(p, cfg);
       const fin = m[p.local] >= cfg.setsParaGanar || m[p.visita] >= cfg.setsParaGanar;
       const act = fin ? null : sets[sets.length - 1];
-      const prev = sets.filter(x => x.ganador).map((x, i) => `<span class="per" style="margin:0 3px">S${i + 1} ${x.l}-${x.v}</span>`).join('');
-      return `<div class="marcador ${grande ? '' : 'chico'}" ${attr}>${cab}${lados(act ? act.l + '<i>:</i>' + act.v : m[p.local] + '<i>:</i>' + m[p.visita])}
-        <div class="reloj"><span class="per">${fin ? 'Terminado' : 'SET ' + sets.length} · Sets ${m[p.local]} - ${m[p.visita]}</span></div>
+      const pad = cfg.marcaSets === 'juegos' ? T.padel(p, cfg) : null;
+      const nomSet = t.deporte === 'voleibol' || pad ? 'Set' : 'Juego';
+      const prev = sets.filter(x => x.ganador).map((x, i) => `<span class="per" style="margin:0 3px">${nomSet[0]}${i + 1} ${x.l}-${x.v}</span>`).join('');
+      const juego = pad && !fin ? `<div class="reloj"><span class="per" style="font-size:22px">${pad.tiebreak || pad.superTB ? 'Muerte súbita ' + pad.juego.l + '-' + pad.juego.v : T.puntoPadel(pad.juego.l, pad.juego.v, cfg.puntoOro !== false) + ' - ' + T.puntoPadel(pad.juego.v, pad.juego.l, cfg.puntoOro !== false)}</span></div>` : '';
+      return `<div class="marcador ${grande ? '' : 'chico'}" ${attr}>${cab}${lados(act ? act.l + '<i>:</i>' + act.v : m[p.local] + '<i>:</i>' + m[p.visita])}${juego}
+        <div class="reloj"><span class="per">${fin ? 'Terminado' : nomSet.toUpperCase() + ' ' + sets.length} · ${pad || t.deporte === 'voleibol' ? 'Sets' : 'Juegos'} ${m[p.local]} - ${m[p.visita]}</span></div>
         ${prev ? `<div style="text-align:center;margin-top:8px">${prev}</div>` : ''}<div data-infer="${esc(p.id)}">${infer(p)}</div></div>`;
     }
-    const pen = p.penales ? `<div class="reloj"><span class="per">PENALES ${p.penales[p.local]} - ${p.penales[p.visita]}</span></div>` : '';
+    const pen = p.penales ? `<div class="reloj"><span class="per">PENALES ${p.penales[p.local]} - ${p.penales[p.visita]}</span></div>` : f === 'tejo' ? `<div class="reloj"><span class="per">A ${cfg.puntosMeta || 27} PUNTOS</span></div>` : '';
     let panel = '';
     if (grande && f === 'baloncesto') {
       const box = (eq) => {
@@ -387,9 +396,9 @@
     if (camp) h += `<div class="campeon">${escudo(camp, 90)}<div class="etq na" style="margin-top:10px">Campeón</div><h2>${esc(nombreEq(camp))}</h2></div>`;
     h += vivos.map(p => marcadorVivo(p, false)).join('');
     h += `<div class="portada"><h2>${esc(t.nombre)}</h2><p>${esc(faseActual())}</p>
-      <div class="cifras"><div><b>${t.equipos.length}</b><span>equipos</span></div>
+      <div class="cifras"><div><b>${t.equipos.length}</b><span>${DP.etiquetas(t).varios}</span></div>
       <div><b>${t.partidos.filter(p => p.estado === 'finalizado').length}/${t.partidos.length}</b><span>partidos</span></div>
-      <div><b>${goles}</b><span>goles</span></div></div></div>`;
+      <div><b>${String(goles).replace('.5', '½')}</b><span>${fam() === 'goles' ? 'goles' : fam() === 'voleibol' ? (t.deporte === 'voleibol' || t.config.marcaSets === 'juegos' ? 'sets' : 'juegos') : fam() === 'ajedrez' ? 'puntos jugados' : 'puntos'}</span></div></div></div>`;
     if (prox.length) h += `<div class="seccion">Próximos partidos</div>` + prox.map(tarjetaPartido).join('');
     if (ult.length) h += `<div class="seccion">Últimos resultados</div>` + ult.map(tarjetaPartido).join('');
     if (t.partidos.some(p => p.fase === 'liga')) {
@@ -445,18 +454,22 @@
       const cuando = [fechaTxt(p.fecha), p.lugar].filter(Boolean).join(' · ');
       h += `<div class="marcador"><div class="equipos">
         <div class="eqm">${escudo(p.local, 60)}<b>${esc(nombreEq(p.local))}</b></div>
-        <div class="goles">${p.estado === 'pendiente' ? '<i>vs</i>' : m[p.local] + '<i>:</i>' + m[p.visita]}</div>
+        <div class="goles" ${f === 'ajedrez' ? 'style="font-size:52px"' : ''}>${p.estado === 'pendiente' ? '<i>vs</i>' : f === 'ajedrez' ? V.resultadoAjedrez(p) : m[p.local] + '<i>:</i>' + m[p.visita]}</div>
         <div class="eqm">${escudo(p.visita, 60)}<b>${esc(nombreEq(p.visita))}</b></div></div>
-        ${p.penales ? `<div class="reloj"><span class="per">Penales ${p.penales[p.local]} - ${p.penales[p.visita]}</span></div>` : ''}
+        ${f === 'ajedrez' ? '<div class="reloj"><span class="per">Blancas · Negras</span></div>' : ''}
+        ${p.penales && p.desempate ? `<div class="reloj"><span class="per">Pasa ${esc(nombreEq(T.ganador(p, t)))} por desempate</span></div>` : p.penales ? `<div class="reloj"><span class="per">Penales ${p.penales[p.local]} - ${p.penales[p.visita]}</span></div>` : ''}
         ${f === 'voleibol' && p.estado === 'finalizado' ? `<div class="reloj"><span class="per">${esc(V.detalleSets(t, p))}</span></div>` : ''}
         <div class="reloj"><span class="per">${p.estado === 'finalizado' ? 'Final' : 'Por jugar'}${cuando ? ' · ' + esc(cuando) : ''}</span></div></div>`;
     }
     if (p.estado === 'pendiente') {
       const susp = T.suspendidosPara(t, p);
       if (susp.length) h += `<div class="tarjeta"><h2>Suspendidos</h2>${susp.map(s => `<div style="display:flex;gap:8px;align-items:center;padding:4px 0">${escudo(s.equipo.id, 20)}<b style="flex:1">${esc(s.jugador.nombre)}</b><span class="etq">${esc(s.motivo)}</span></div>`).join('')}</div>`;
+    } else if (f === 'ajedrez') {
+      if (p.wo) h += '<p class="nota" style="text-align:center">Uno de los jugadores no se presentó.</p>';
     } else {
       if (p.mvp) h += `<div class="tarjeta" style="display:flex;gap:10px;align-items:center"><span class="etq na">Figura</span><b>${esc(nombreJug(p.mvp))}</b></div>`;
-      h += `<div class="tabla-wrap" style="margin-bottom:12px"><table class="t"><tbody>${f !== 'voleibol' ? fila('Faltas', a.f, b.f) : ''}${f !== 'baloncesto' ? fila('Amarillas', a.a, b.a) + fila('Rojas', a.r, b.r) : ''}${fila('Tiempos muertos', a.tm, b.tm)}</tbody></table></div>
+      const ft = f === 'tejo' ? [T.figurasTejo(p.local, [p]), T.figurasTejo(p.visita, [p])] : null;
+      h += `<div class="tabla-wrap" style="margin-bottom:12px"><table class="t"><tbody>${ft ? fila('Moñonas', ft[0].monona, ft[1].monona) + fila('Embocinadas', ft[0].embocinada, ft[1].embocinada) + fila('Mechas', ft[0].mecha, ft[1].mecha) + fila('Manos', ft[0].mano, ft[1].mano) : ''}${f !== 'voleibol' && f !== 'tejo' ? fila('Faltas', a.f, b.f) : ''}${f !== 'baloncesto' && f !== 'tejo' ? fila('Amarillas', a.a, b.a) + fila('Rojas', a.r, b.r) : ''}${f !== 'tejo' && (f !== 'voleibol' || t.config.tmPorSet > 0) ? fila('Tiempos muertos', a.tm, b.tm) : ''}</tbody></table></div>
         <div class="seccion">Jugadas</div><div class="tarjeta" style="padding:4px 10px">${lineaTiempo(p)}</div>`;
     }
     $view.innerHTML = h;
@@ -475,7 +488,7 @@
 
   // ---------- Equipos ----------
   function vistaEquipos() {
-    cabecera('Equipos', t.nombre);
+    cabecera(DP.etiquetas(t).Varios, t.nombre);
     $view.innerHTML = t.equipos.length ? `<div class="lista-eq">${t.equipos.map(e => `<button class="eq-fila" data-eqv="${esc(e.id)}">${escudo(e.id, 40)}<div class="nom"><b>${esc(e.nombre)}</b><span>${(e.jugadores || []).length} jugadores</span></div>${ICO.chev}</button>`).join('')}</div>`
       : '<div class="vacio-msg"><strong>Aún no hay equipos</strong></div>';
     enlazarVer();
@@ -487,8 +500,9 @@
     cabecera(e.nombre, 'Equipo');
     const f = T.tabla(t, e.grupo && t.config.formato === 'grupos' ? e.grupo : null).find(x => x.eq === id);
     const fm = fam();
-    const cols = fm === 'baloncesto' ? [['Pts', 'puntos'], ['Faltas', 'faltas']] : fm === 'voleibol' ? [['Figura', 'mvp']] : [['Goles', 'goles'], ['Asist.', 'asistencias']];
-    const tarj = fm !== 'baloncesto';
+    const cols = fm === 'baloncesto' ? [['Pts', 'puntos'], ['Faltas', 'faltas']] : fm === 'voleibol' ? [['Figura', 'mvp']] : fm === 'tejo' ? [['Pts', 'puntos'], ['Moñ.', 'monona'], ['Emb.', 'embocinada'], ['Mech.', 'mecha']] : fm === 'ajedrez' ? [] : [['Goles', 'goles'], ['Asist.', 'asistencias']];
+    const tarj = fm === 'goles' || fm === 'voleibol';
+    const indiv = DP.etiquetas(t).modo === 'jugador';
     const js = T.estadisticasJugadores(t);
     const susp = T.suspensiones(t);
     const ps = ordenados().filter(p => p.local === id || p.visita === id);
@@ -496,12 +510,13 @@
     $view.innerHTML = `
       <div class="tarjeta" style="display:flex;gap:14px;align-items:center">${escudo(id, 70)}<div><h2 style="margin:0">${esc(e.nombre)}</h2>
         <p class="nota" style="margin:4px 0 0">${esc(DP.deporte(t.deporte).nombre)}${e.grupo && t.config.formato === 'grupos' ? ' · Grupo ' + esc(e.grupo) : ''}</p>
-        ${f && f.pj ? `<p class="nota" style="margin:2px 0 0">${f.pos}.º · ${f.pts} pts · ${f.pg} G${fm === 'goles' ? ', ' + f.pe + ' E' : ''}, ${f.pp} P</p>` : ''}</div></div>
-      <div class="seccion">Plantilla</div>
+        ${f && (f.pj || f.bye) ? `<p class="nota" style="margin:2px 0 0">${f.pos}.º · ${V.num(f.pts)} pts · ${f.pg} G${fm === 'goles' || fm === 'ajedrez' ? ', ' + f.pe + (fm === 'ajedrez' ? ' T' : ' E') : ''}, ${f.pp} P</p>` : ''}</div></div>
+      ${indiv && jug.length ? `<button class="btn naranja ancho" data-jug="${esc(jug[0].id)}">Ver su tarjeta</button>` : `
+      <div class="seccion">${DP.etiquetas(t).modo === 'pareja' ? 'Integrantes' : 'Plantilla'}</div>
       <div class="tabla-wrap"><table class="t"><thead><tr><th>#</th><th class="izq">Jugador</th>${cols.map(c => `<th>${c[0]}</th>`).join('')}${tarj ? '<th><span class="tarj a"></span></th><th><span class="tarj r"></span></th>' : ''}</tr></thead><tbody>
         ${jug.map(j => { const s = js[j.id] || {}; return `<tr class="fila-jug" data-jug="${esc(j.id)}"><td class="pos">${j.numero == null ? '' : esc(j.numero)}</td><td class="izq"><span class="avatar" data-av="${esc(j.id)}">${fotoSrc(j.id) ? `<img src="${esc(fotoSrc(j.id))}" alt="">` : ''}</span>${esc(j.nombre)}${j.arquero && fm === 'goles' ? ' <span class="etq az">Arquero</span>' : ''}${susp[j.id] && susp[j.id].pendientes > 0 ? ' <span class="etq">Suspendido</span>' : ''}</td>${cols.map((c, i) => `<td class="${i ? '' : 'pts'}">${s[c[1]] || 0}</td>`).join('')}${tarj ? `<td>${s.amarillas || 0}</td><td>${s.rojas || 0}</td>` : ''}</tr>`; }).join('') || '<tr><td colspan="6">Sin jugadores inscritos.</td></tr>'}
       </tbody></table></div>
-      ${jug.length ? '<p class="nota">Toca un jugador para ver su tarjeta, sus logros y sus partidos.</p>' : ''}
+      ${jug.length ? '<p class="nota">Toca un jugador para ver su tarjeta, sus logros y sus partidos.</p>' : ''}`}
       ${ps.length ? '<div class="seccion">Partidos</div>' + ps.map(tarjetaPartido).join('') : ''}`;
     enlazarVer();
     $$('[data-jug]').forEach(r => { r.onclick = () => abrir({ tipo: 'jugador', id: r.dataset.jug }); });

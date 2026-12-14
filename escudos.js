@@ -55,7 +55,7 @@
   }
 
   function iniciales(nombre) {
-    const pal = String(nombre || '').trim().split(/\s+/).filter(Boolean);
+    const pal = String(nombre || '').replace(/[^\p{L}\p{N}\s]+/gu, ' ').trim().split(/\s+/).filter(Boolean);
     let utiles = pal.filter(p => STOP.indexOf(p.toLowerCase()) < 0);
     if (!utiles.length) utiles = pal;
     if (!utiles.length) return '?';
