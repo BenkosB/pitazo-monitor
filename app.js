@@ -37,7 +37,8 @@
     lapiz: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
     listo: '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>',
     pito: '<svg viewBox="0 0 24 24"><circle cx="9" cy="14" r="5"/><path d="M12 10l9-4v4l-6 2"/><circle cx="9" cy="14" r="1.2"/></svg>',
-    foto: '<svg viewBox="0 0 24 24"><circle cx="12" cy="9" r="4"/><path d="M4 21c1-4 4.5-6 8-6s7 2 8 6"/></svg>'
+    foto: '<svg viewBox="0 0 24 24"><circle cx="12" cy="9" r="4"/><path d="M4 21c1-4 4.5-6 8-6s7 2 8 6"/></svg>',
+    llave: '<svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg>'
   };
 
   // ---------- Estado ----------
@@ -87,6 +88,7 @@
       } catch (e) { toast('No se pudieron leer los datos guardados.'); }
     }
     for (const t of db.torneos) { T.normalizar(t); if (T.limpiarFaseFinal(t)) faseLimpiada = true; }
+    if (!db.dispositivo) db.dispositivo = T.uid();
   }
 
   let faseLimpiada = false;
@@ -135,8 +137,11 @@
     const escudos = {};
     for (const e of datos.equipos) {
       if (e.escudo && e.escudo.tipo === 'img') { escudos[e.id] = e.escudo.src; e.escudo = { tipo: 'img', ref: true }; }
-      delete e.nuevo; delete e.inscripcionVersion;
-      for (const j of e.jugadores) { if (j.foto) { j.conFoto = hashTexto(j.foto); delete j.foto; } }
+      delete e.nuevo;
+      for (const j of e.jugadores) {
+        if (j.foto) { j.conFoto = hashTexto(j.foto); delete j.foto; } else if (j.fotoRef) j.conFoto = j.fotoRef;
+        delete j.fotoRef;
+      }
     }
     datos.partidos = t.partidos.map(paquetePartido);
     datos.publicado = Date.now();
@@ -189,13 +194,30 @@
     try {
       const pq = paqueteMonitor(t);
       const conEsc = pq.firma !== mon.firmaEscudos;
-      await Nube.publicar(mon.codigo, mon.secreto, pq.datos, conEsc ? pq.escudos : null);
-      if (conEsc) { mon.firmaEscudos = pq.firma; guardar(false, true); }
+      let enviar = pq.datos;
+      let r = await Nube.publicar(mon.codigo, mon.secreto, enviar, conEsc ? pq.escudos : null, mon.version);
+      // Otro dispositivo publicó antes: se fusiona (cada uno conserva lo que cambió) y se vuelve a enviar.
+      for (let i = 0; r && r.conflicto && i < 3; i++) {
+        const base = mon.base ? JSON.parse(mon.base) : r.datos;
+        enviar = Sinc.fusionar(base, pq.datos, r.datos);
+        r = await Nube.publicar(mon.codigo, mon.secreto, enviar, conEsc ? pq.escudos : null, r.version);
+      }
+      if (!r || r.conflicto) throw new Error('Hay muchos cambios a la vez; se reintentará.');
+      if (conEsc) mon.firmaEscudos = pq.firma;
+      mon.version = r.version;
+      if (r.datos) {
+        mon.base = JSON.stringify(r.datos);
+        const cambios = adoptarRemoto(t, r.datos, r, pq.datos);
+        if (cambios) { completarRemoto(t); refrescarVista(); }
+      }
+      guardar(false, true);
       estadoPub.ok = true; estadoPub.hora = Date.now(); estadoPub.txt = 'Publicado';
+      if (mon.revocado) { delete mon.revocado; }
       subirFotos(t);
     } catch (e) {
       estadoPub.ok = false; estadoPub.txt = e.message;
-      clearTimeout(tPub); tPub = setTimeout(publicarAhora, 15000); // reintentar
+      if (e.clave && mon.admin) { mon.revocado = true; guardar(false, true); estadoPub.txt = 'El código de administrador cambió o se quitó.'; }
+      else { clearTimeout(tPub); tPub = setTimeout(publicarAhora, 15000); } // reintentar
     } finally {
       pubEnCurso = false;
       if (pubPendiente) { pubPendiente = false; programarPublicacion(true); }
@@ -223,8 +245,9 @@
     guardar(true, true);
     try {
       const pq = paqueteMonitor(t);
-      await Nube.publicar(t.monitor.codigo, t.monitor.secreto, pq.datos, pq.escudos);
+      const r = await Nube.publicar(t.monitor.codigo, t.monitor.secreto, pq.datos, pq.escudos);
       t.monitor.firmaEscudos = pq.firma;
+      if (r && r.version) { t.monitor.version = r.version; if (r.datos) t.monitor.base = JSON.stringify(r.datos); }
       estadoPub.ok = true; estadoPub.hora = Date.now();
       guardar(true, true);
       toast('¡Listo! El torneo ya se ve en el monitor con el código ' + t.monitor.codigo + '.', 5000);
@@ -241,6 +264,222 @@
   }
 
   function enlaceMonitor(t) { return MONITOR_URL + '#' + t.monitor.codigo.replace('-', ''); }
+
+  // ---------- Un solo torneo en varios dispositivos ----------
+  // Cada dispositivo guarda la última versión del servidor que conoce (monitor.version) y una copia
+  // de ese contenido (monitor.base). Si otro publicó en medio, se fusiona por equipo y por partido:
+  // gana lo que cada uno cambió; si los dos cambiaron lo mismo, gana el que publica último.
+  const Sinc = (() => {
+    const VOLATIL = ['publicado', 'firmaEscudos'];
+    function limpiaPartido(p) {
+      const q = JSON.parse(JSON.stringify(p));
+      if (q.reloj) { delete q.reloj.alPublicar; delete q.reloj.transcurrido; delete q.reloj.desde; }
+      delete q.tmActivo;
+      return q;
+    }
+    const firma = (x) => JSON.stringify(x === undefined ? null : x);
+    const firmaPartido = (p) => firma(limpiaPartido(p));
+    const firmaItem = (lista, x) => lista === 'partidos' ? firmaPartido(x) : firma(x);
+    function fusionarLista(nombre, base, local, remoto) {
+      const mapa = (l) => new Map((l || []).map(x => [x.id, x]));
+      const B = mapa(base), L = mapa(local), R = mapa(remoto);
+      const out = (remoto || []).map(x => {
+        const b = B.get(x.id), l = L.get(x.id);
+        if (b && !l) return null;                                       // lo borré aquí
+        if (l && (!b || firmaItem(nombre, l) !== firmaItem(nombre, b))) return l; // lo cambié aquí
+        return x;
+      }).filter(Boolean);
+      for (const l of local || []) if (!R.has(l.id) && !B.has(l.id)) out.push(l); // nuevo aquí
+      return out;
+    }
+    function fusionar(base, local, remoto) {
+      const r = JSON.parse(JSON.stringify(remoto));
+      const claves = new Set(Object.keys(local).concat(Object.keys(base || {})));
+      for (const k of claves) {
+        if (VOLATIL.indexOf(k) >= 0) continue;
+        if (k === 'equipos' || k === 'partidos') { r[k] = fusionarLista(k, base && base[k], local[k], remoto[k]); continue; }
+        if (firma(local[k]) !== firma(base ? base[k] : undefined)) { if (local[k] === undefined) delete r[k]; else r[k] = local[k]; }
+      }
+      r.publicado = local.publicado; r.firmaEscudos = local.firmaEscudos;
+      return r;
+    }
+    function cambiado(base, local) {
+      if (!base) return true;
+      const sinVol = (d) => { const c = Object.assign({}, d); VOLATIL.forEach(k => delete c[k]); c.partidos = (d.partidos || []).map(limpiaPartido); return firma(c); };
+      return sinVol(base) !== sinVol(local);
+    }
+    return { fusionar, cambiado, firma, firmaPartido };
+  })();
+
+  // Pasa al torneo local lo que trae el servidor. «enviado»: lo que este dispositivo mandó (si cambió algo
+  // mientras tanto, se conserva lo local). Devuelve true si hubo cambios.
+  function adoptarRemoto(t, datos, meta, enviado) {
+    const actualLocal = meta && meta.actualizado ? new Date(meta.actualizado).getTime() + (Date.now() - new Date(meta.ahora || meta.actualizado).getTime()) : Date.now();
+    const pqAhora = paqueteMonitor(t).datos;
+    const sucio = (lista, id) => {
+      if (!enviado) return false;
+      const a = (pqAhora[lista] || []).find(x => x.id === id), b = (enviado[lista] || []).find(x => x.id === id);
+      return lista === 'partidos' ? Sinc.firmaPartido(a || {}) !== Sinc.firmaPartido(b || {}) : Sinc.firma(a) !== Sinc.firma(b);
+    };
+    let hubo = false;
+    // Equipos
+    const eqs = [];
+    for (const d of datos.equipos || []) {
+      const loc = t.equipos.find(e => e.id === d.id);
+      const pl = loc ? (pqAhora.equipos || []).find(x => x.id === d.id) : null;
+      if (loc && (Sinc.firma(pl) === Sinc.firma(d) || sucio('equipos', d.id))) { eqs.push(loc); continue; }
+      hubo = true;
+      const n = JSON.parse(JSON.stringify(d));
+      if (n.escudo && n.escudo.tipo === 'img' && n.escudo.ref) {
+        const src = (meta && meta.escudos && meta.escudos[n.id]) || (loc && loc.escudo && loc.escudo.tipo === 'img' && loc.escudo.src);
+        n.escudo = src ? { tipo: 'img', src } : { tipo: 'img', src: '', falta: true };
+      }
+      for (const j of n.jugadores || []) {
+        if (j.conFoto) {
+          const lj = loc && (loc.jugadores || []).find(x => x.id === j.id);
+          if (lj && lj.foto && hashTexto(lj.foto) === j.conFoto) j.foto = lj.foto;
+          else j.fotoRef = j.conFoto;
+        }
+        delete j.conFoto;
+      }
+      eqs.push(n);
+    }
+    for (const loc of t.equipos) if (!eqs.includes(loc) && !(datos.equipos || []).some(d => d.id === loc.id) && sucio('equipos', loc.id)) eqs.push(loc);
+    if (eqs.length !== t.equipos.length || eqs.some((e, i) => e !== t.equipos[i])) hubo = true;
+    t.equipos = eqs;
+    // Partidos
+    const ps = [];
+    for (const d of datos.partidos || []) {
+      const loc = t.partidos.find(p => p.id === d.id);
+      if (loc && (Sinc.firmaPartido(paquetePartido(loc)) === Sinc.firmaPartido(d) || sucio('partidos', d.id))) { ps.push(loc); continue; }
+      hubo = true;
+      ps.push(restaurarPartido(d, actualLocal));
+    }
+    for (const loc of t.partidos) if (!ps.includes(loc) && !(datos.partidos || []).some(d => d.id === loc.id) && sucio('partidos', loc.id)) ps.push(loc);
+    if (ps.length !== t.partidos.length || ps.some((p, i) => p !== t.partidos[i])) hubo = true;
+    t.partidos = ps;
+    // Lo demás (nombre, deporte, reglas, llave, rondas libres…)
+    for (const k of Object.keys(datos)) {
+      if (['equipos', 'partidos', 'publicado', 'firmaEscudos', 'id', 'monitor', 'links', 'inscripciones'].indexOf(k) >= 0) continue;
+      if (enviado && Sinc.firma(pqAhora[k]) !== Sinc.firma(enviado[k])) continue;
+      if (Sinc.firma(t[k]) !== Sinc.firma(datos[k])) { t[k] = JSON.parse(JSON.stringify(datos[k])); hubo = true; }
+    }
+    for (const k of ['llave', 'byes']) if (!(k in datos) && t[k] !== undefined && !(enviado && k in enviado)) { delete t[k]; hubo = true; }
+    T.normalizar(t);
+    // Inscripciones ya aplicadas en otro dispositivo
+    if (t.inscripciones) for (const id of Object.keys(t.inscripciones)) { const e = t.equipos.find(x => x.id === id); if (!e || (e.inscripcionVersion || 0) >= t.inscripciones[id].version) delete t.inscripciones[id]; }
+    return hubo;
+  }
+
+  // Trae escudos y fotos que faltan tras adoptar contenido de otro dispositivo.
+  async function completarRemoto(t) {
+    const mon = t.monitor;
+    if (!mon) return;
+    try {
+      if (t.equipos.some(e => e.escudo && e.escudo.falta)) {
+        const r = await Nube.ver(mon.codigo, 0, true);
+        if (r && r.escudos) for (const e of t.equipos) if (e.escudo && e.escudo.falta) e.escudo = r.escudos[e.id] ? { tipo: 'img', src: r.escudos[e.id] } : null;
+        mon.firmaEscudos = r && r.datos ? r.datos.firmaEscudos : mon.firmaEscudos;
+      }
+      const faltan = [];
+      for (const e of t.equipos) for (const j of e.jugadores || []) if (j.fotoRef && !j.foto) faltan.push(j);
+      for (let i = 0; i < faltan.length; i += 100) {
+        const lote = faltan.slice(i, i + 100);
+        const r = await Nube.fotos(mon.codigo, lote.map(j => j.id));
+        for (const j of lote) if (r && typeof r[j.id] === 'string' && /^data:image\//.test(r[j.id])) { j.foto = r[j.id]; mon.fotos = mon.fotos || {}; mon.fotos[j.id] = hashTexto(j.foto); delete j.fotoRef; }
+      }
+      guardar(false, true); refrescarVista();
+    } catch (e) { /* se completa en la próxima sincronización */ }
+  }
+
+  // Vuelve a dibujar si el usuario no está escribiendo ni con una hoja abierta.
+  function refrescarVista() {
+    const foco = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+    if (!foco && $sheet.hidden) render();
+  }
+
+  // Revisa si otro dispositivo publicó cambios.
+  let tSinc = null, sincEnCurso = false;
+  function programarSinc(ms) {
+    clearTimeout(tSinc);
+    const t = torneo();
+    if (LINK || !t || !t.monitor || !t.monitor.activo || !Nube) return;
+    tSinc = setTimeout(sincronizar, ms != null ? ms : (t.monitor.admin || t.monitor.claveAdmin ? 5000 : 20000));
+  }
+  async function sincronizar() {
+    const t = torneo();
+    if (!t || !t.monitor || !t.monitor.activo || sincEnCurso || pubEnCurso) { programarSinc(); return; }
+    if (document.hidden) { programarSinc(); return; }
+    sincEnCurso = true;
+    try {
+      const mon = t.monitor;
+      const r = await Nube.ver(mon.codigo, mon.version || 0, false);
+      if (r && r.existe && !r.sin_cambios && r.datos && r.version !== mon.version) {
+        const base = mon.base ? JSON.parse(mon.base) : null;
+        if (mon.version != null && Sinc.cambiado(base, paqueteMonitor(t).datos)) publicarAhora(); // hay cambios aquí: se fusionan al publicar
+        else {
+          const hubo = adoptarRemoto(t, r.datos, r, null);
+          mon.version = r.version; mon.base = JSON.stringify(r.datos);
+          guardar(false, true);
+          if (hubo) { completarRemoto(t); refrescarVista(); }
+        }
+      }
+    } catch (e) { /* sin conexión */ } finally { sincEnCurso = false; programarSinc(); }
+  }
+
+  // Abrir un torneo con el código de administrador (desde otro celular o desde internet).
+  function hojaAbrirAdmin(codigoInicial) {
+    abrirHoja(`<h3>Abrir como administrador</h3>
+      <p class="nota" style="margin:0 0 10px">Pide al organizador el <b>código del torneo</b> y el <b>código de administrador</b> (en su app: Ajustes › Administrar desde otro dispositivo). Verás y podrás editar exactamente el mismo torneo; los cambios se sincronizan solos.</p>
+      <label class="campo">Código del torneo<input id="adCod" class="codigo-in" maxlength="7" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="QMB-482" value="${esc(codigoInicial || '')}"></label>
+      <label class="campo">Código de administrador<input id="adClave" class="codigo-in" style="font-size:26px!important;letter-spacing:3px" maxlength="14" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX"></label>
+      <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn naranja" data-si>Abrir torneo</button></div>
+      <p class="nota" id="adEst"></p>`, (pn) => {
+      const cod = $('#adCod', pn), cla = $('#adClave', pn);
+      cod.oninput = () => { let v = cod.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); if (v.length > 3) v = v.slice(0, 3) + '-' + v.slice(3); cod.value = v; };
+      cla.oninput = () => { const v = cla.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12); cla.value = v.replace(/(.{4})(?=.)/g, '$1-'); };
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      pn.querySelector('[data-si]').onclick = async (ev) => {
+        const c = Nube.normalizarCodigo(cod.value), k = Nube.normalizarClave(cla.value);
+        const est = $('#adEst', pn);
+        if (!c) { est.textContent = 'El código del torneo tiene 6 caracteres, como QMB-482.'; return; }
+        if (!k) { est.textContent = 'El código de administrador tiene 12 caracteres (sin 0, 1, I, L ni O).'; return; }
+        ev.currentTarget.disabled = true; est.textContent = 'Abriendo…';
+        try {
+          const r = await Nube.adminEntrar(c, k);
+          if (!r || !r.ok) { est.textContent = r && r.motivo === 'no existe' ? 'No existe un torneo con ese código.' : 'El código de administrador no es correcto.'; ev.currentTarget.disabled = false; return; }
+          const d = r.datos;
+          if (!validarTorneo(d)) { est.textContent = 'Los datos del torneo no se pudieron leer.'; return; }
+          const previo = db.torneos.find(x => x.id === d.id || (x.monitor && x.monitor.codigo === c));
+          if (previo && previo.monitor && !previo.monitor.admin) { est.textContent = 'Este torneo ya está en este celular: es el original.'; ev.currentTarget.disabled = false; return; }
+          const t = { id: d.id, nombre: d.nombre, deporte: d.deporte, config: d.config, equipos: [], partidos: [] };
+          adoptarRemoto(t, d, r, null);
+          t.monitor = { codigo: c, secreto: k, activo: true, admin: true, claveVista: cla.value, version: r.version, base: JSON.stringify(d), firmaEscudos: d.firmaEscudos || null, fotos: {} };
+          for (const e of t.equipos) for (const j of e.jugadores || []) if (j.fotoRef) t.monitor.fotos[j.id] = j.fotoRef;
+          if (previo) db.torneos = db.torneos.filter(x => x !== previo);
+          db.torneos.push(t); db.actual = t.id;
+          guardar(true, true); cerrarHoja();
+          nav.pila = []; nav.tab = 'inicio'; render();
+          toast('Torneo abierto. Los cambios se sincronizan con los otros dispositivos.', 5000);
+          completarRemoto(t); programarSinc(3000); programarRecoger(2000);
+        } catch (err) { est.textContent = err.message; ev.currentTarget.disabled = false; }
+      };
+    });
+  }
+
+  async function crearClaveAdmin(t, cambiar) {
+    if (!(await asegurarMonitor(t))) return;
+    if (cambiar && !(await confirmar('Se creará un código nuevo. Quienes abrieron el torneo con el código anterior dejarán de poder editarlo hasta que les compartas el nuevo.', 'Cambiar código'))) return;
+    try {
+      const r = await Nube.adminCrear(t.monitor.codigo, t.monitor.secreto);
+      t.monitor.claveAdmin = r.clave; guardar(true, true); render(); programarSinc(5000);
+      toast('Código de administrador listo.');
+    } catch (e) { toast('No se pudo crear: ' + e.message, 6000); }
+  }
+
+  function textoAdmin(t) {
+    return `Administra el torneo «${t.nombre}» en Pitazo.\n\nDesde internet: ${MONITOR_URL}admin.html#${t.monitor.codigo.replace('-', '')}\nO en la app Pitazo: Ajustes › Abrir con código de administrador.\n\nCódigo del torneo: ${t.monitor.codigo}\nCódigo de administrador: ${t.monitor.claveAdmin}\n\nCon este código se puede editar todo el torneo: compártelo solo con quien vaya a administrarlo.`;
+  }
 
   async function compartirMonitor(t) {
     const texto = `Sigue el torneo «${t.nombre}» en vivo: resultados, tablas y goleadores.\n${enlaceMonitor(t)}\nCódigo: ${t.monitor.codigo} (sirve también en la app Pitazo Monitor).`;
@@ -696,7 +935,9 @@
         <label class="interruptor" id="filaIda">Ida y vuelta<input type="checkbox" id="idaVuelta"></label>
         <button class="btn naranja ancho" id="crear" style="margin-top:10px">Crear torneo</button>
         ${otro ? '' : '<p class="nota">¿Tienes un respaldo? Puedes importarlo en Ajustes después de crear el torneo.</p>'}
-      </div>`;
+      </div>
+      <div class="tarjeta"><h2>¿Ya existe el torneo?</h2><p class="nota" style="margin:0 0 10px">Si el organizador te dio un código de administrador, abre su torneo aquí y trabajen sobre el mismo contenido.</p>
+        <button class="btn suave ancho" id="abrirAdmB">Abrir con código de administrador</button></div>`;
     const pintar = () => {
       const d = DP.deporte(dep);
       const modos = d.modalidades || ['equipo'];
@@ -710,8 +951,8 @@
       $('#fmts').innerHTML = fmts.map(k => `<button class="chip ${k === formato ? 'on' : ''}" data-fmt="${k}">${FMT[k][0]}</button>`).join('');
       $('#notaFmt').textContent = FMT[formato][1] + '. Podrás ajustar los detalles en Ajustes.';
       $('#filaIda').hidden = formato === 'eliminacion' || formato === 'suizo';
-      $$('[data-modo]').forEach(b => { b.onclick = () => { modo = b.dataset.modo; pintar(); }; });
-      $$('[data-fmt]').forEach(b => { b.onclick = () => { formato = b.dataset.fmt; pintar(); }; });
+      $$('#modos [data-modo]').forEach(b => { b.onclick = () => { modo = b.dataset.modo; pintar(); }; });
+      $$('#fmts [data-fmt]').forEach(b => { b.onclick = () => { formato = b.dataset.fmt; pintar(); }; });
     };
     $$('[data-dep]').forEach(b => {
       b.onclick = () => {
@@ -723,6 +964,7 @@
       };
     });
     pintar();
+    $('#abrirAdmB').onclick = () => hojaAbrirAdmin('');
     $('#crear').onclick = () => {
       const n = $('#nomT').value.trim();
       if (!n) { toast('Escribe el nombre del torneo.'); $('#nomT').focus(); return; }
@@ -797,7 +1039,7 @@
     enlazarPartidos();
     $$('[data-ir]').forEach(b => { b.onclick = () => ir(b.dataset.ir); });
     $$('[data-ins]').forEach(b => { b.onclick = () => { const e = equipo(b.dataset.ins); if (e) hojaInscripcion(e); }; });
-    $$('[data-tor]').forEach(b => { b.onclick = () => { if (b.dataset.tor === db.actual) return; db.actual = b.dataset.tor; guardar(); programarRecoger(500); render(); }; });
+    $$('[data-tor]').forEach(b => { b.onclick = () => { if (b.dataset.tor === db.actual) return; db.actual = b.dataset.tor; guardar(); programarRecoger(500); programarSinc(500); render(); }; });
     $('#torNuevo').onclick = () => abrir({ tipo: 'nuevo' });
     $('#hNuevo').onclick = () => abrir({ tipo: 'nuevo' });
     enlazarFaseFinal();
@@ -1620,6 +1862,10 @@
     if (lk) { cabecera(titulo, 'Lo registra el árbitro'); return vistaPartidoLink(t, p, lk); }
     if (p.estado === 'pendiente') { cabecera(titulo, nombreEq(p.local) + ' vs ' + nombreEq(p.visita)); return prePartido(t, p); }
     if (p.estado === 'finalizado') { cabecera(titulo, 'Partido terminado'); return resumenPartido(t, p); }
+    if (!LINK && p.dispositivo && p.dispositivo !== db.dispositivo && t.monitor && t.monitor.activo) {
+      cabecera(titulo, 'Lo registra otro dispositivo');
+      return vistaPartidoOtro(t, p);
+    }
     cabecera(titulo, 'En juego');
     if (LINK || (t.monitor && t.monitor.activo)) { $sub.innerHTML = 'En juego · <span id="pubVivo"></span>'; pintarEstadoPub(); }
     document.body.classList.add('en-partido');
@@ -1657,14 +1903,14 @@
       <p class="nota">«Cargar solo el resultado» sirve si el partido no se registró en vivo: ${fam() === 'voleibol' ? 'escribes el marcador de cada ' + (t.config.marcaSets === 'juegos' ? 'set (en juegos)' : t.deporte === 'voleibol' ? 'set' : 'juego') : 'los ' + (fam() === 'goles' ? 'goles' : 'puntos') + ' quedan sin autor'}.</p>`;
     $('#iniciar').onclick = async () => {
       if (fam() !== 'goles') {
-        p.estado = 'envivo'; p.inicio = Date.now();
+        p.estado = 'envivo'; p.inicio = Date.now(); p.dispositivo = db.dispositivo;
         p.reloj = { tiempo: 1, transcurrido: 0, corriendo: false, desde: null };
         guardar(true); render();
         if (fam() === 'baloncesto' || (fam() === 'tejo' && t.config.minutosTiempo > 0)) toast('Toca ▶ para arrancar el reloj.');
         return;
       }
       p.arqueros = {}; p.arqueros[p.local] = $('#aL').value || null; p.arqueros[p.visita] = $('#aV').value || null;
-      p.estado = 'envivo'; p.inicio = Date.now();
+      p.estado = 'envivo'; p.inicio = Date.now(); p.dispositivo = db.dispositivo;
       p.reloj = { tiempo: 1, transcurrido: 0, corriendo: false, desde: null };
       guardar(true); render();
       toast('Toca ▶ para arrancar el reloj.');
@@ -1672,6 +1918,28 @@
     $('#rapido').onclick = () => resultadoRapido(p);
     if ($('#editP')) $('#editP').onclick = () => hojaEditarPartido(p);
     if ($('#linkArb')) $('#linkArb').onclick = () => hojaLinkArbitro([p.id]);
+  }
+
+  // El partido en vivo lo está registrando otro dispositivo administrador.
+  function vistaPartidoOtro(t, p) {
+    const m = mk(p);
+    const reloj = () => `${esc(per(p.reloj.tiempo))}${fam() === 'voleibol' || fam() === 'ajedrez' ? '' : ' · ' + fmt(transcurrido(p))}`;
+    $view.innerHTML = `
+      <div class="marcador"><div class="equipos">
+        <div class="eqm">${escudo(p.local, 60)}<b>${esc(nombreEq(p.local))}</b></div>
+        <div class="goles">${m[p.local]}<i>:</i>${m[p.visita]}</div>
+        <div class="eqm">${escudo(p.visita, 60)}<b>${esc(nombreEq(p.visita))}</b></div></div>
+        <div class="reloj"><span class="per" id="otReloj">${reloj()}</span></div></div>
+      <div class="tarjeta"><h2>Lo registra otro dispositivo</h2>
+        <p class="nota" style="margin:0 0 10px">Este partido se está llevando en vivo desde otro celular o computador del torneo. Aquí lo ves casi en vivo. Si ese dispositivo se quedó sin batería o sin internet, toma el control para seguir desde aquí.</p>
+        <button class="btn claro ancho" id="otTomar">Tomar el control</button></div>
+      ${p.eventos.length ? `<div class="seccion">Jugadas</div><div class="tarjeta" style="padding:4px 10px">${lineaTiempo(p, false)}</div>` : ''}`;
+    tick = setInterval(() => { const el = $('#otReloj'); if (el) el.textContent = reloj(); }, 1000);
+    programarSinc(3000);
+    $('#otTomar').onclick = async () => {
+      if (!(await confirmar('El partido pasará a registrarse desde este dispositivo. Asegúrate de que en el otro ya no lo estén llevando.', 'Tomar el control'))) return;
+      p.dispositivo = db.dispositivo; guardar(true); render();
+    };
   }
 
   // El organizador mira un partido que está planillando el árbitro por link.
@@ -2635,10 +2903,21 @@
         <p class="nota" style="text-align:center;margin:4px 0 10px;word-break:break-all">${esc(enlaceMonitor(t))}</p>
         <div class="fila-btns"><button class="btn naranja" id="monShare">${ICO.compartir} Compartir</button><button class="btn suave" id="monYa">Publicar ahora</button></div>
         <p class="nota" id="pubEstado"></p>
-        <button class="btn claro ancho" id="monOff" style="margin-top:8px">Dejar de publicar</button>` : `
+        ${t.monitor.admin ? '' : '<button class="btn claro ancho" id="monOff" style="margin-top:8px">Dejar de publicar</button>'}` : `
         <p class="nota" style="margin:0 0 10px">Publica el torneo para que jugadores, profesores y familias lo sigan desde su celular con un código: partidos jugada a jugada, calendario, tablas y equipos. Necesita internet en este celular mientras registras los partidos.</p>
         <button class="btn naranja ancho" id="monOn">Publicar este torneo</button>`}
       </div>
+      ${t.monitor && t.monitor.admin ? `<div class="tarjeta ${t.monitor.revocado ? 'borde-edit' : ''}"><h2>Administrado desde aquí</h2>
+        <p class="nota" style="margin:0 0 10px">Abriste este torneo con el código de administrador ${esc(t.monitor.claveVista || '')}. Ves y editas el mismo contenido que el organizador; los cambios se sincronizan solos cada pocos segundos.</p>
+        ${t.monitor.revocado ? '<p class="nota" style="color:var(--rojo)"><b>El código de administrador cambió o se quitó.</b> Pídele el nuevo al organizador para seguir editando.</p><button class="btn naranja ancho" id="admReabrir" style="margin-bottom:8px">Escribir el código nuevo</button>' : ''}
+        <button class="btn claro ancho" id="admSalir">Quitar de este dispositivo</button></div>` : `<div class="tarjeta"><h2>Administrar desde otro dispositivo</h2>
+        <p class="nota" style="margin:0 0 10px">Crea un código de administrador para abrir este mismo torneo desde internet (en cualquier computador o celular) o desde Pitazo en otro celular. Todos ven y editan el mismo contenido y los cambios se sincronizan solos.</p>
+        ${t.monitor && t.monitor.claveAdmin ? `<div class="codigo-monitor" style="font-size:34px;letter-spacing:3px">${esc(t.monitor.claveAdmin)}</div>
+          <p class="nota" style="text-align:center;margin:4px 0 10px">Código del torneo: <b>${esc(t.monitor.codigo)}</b> · ${esc(MONITOR_URL)}admin.html</p>
+          <div class="fila-btns"><button class="btn naranja" id="admShare">${ICO.compartir} Compartir</button><button class="btn suave" id="admCambiar">Cambiar código</button></div>
+          <button class="btn claro ancho" id="admQuitar" style="margin-top:8px">Quitar el código</button>
+          <p class="nota">Con este código se puede editar todo: compártelo solo con quien vaya a administrar.</p>` :
+          `<button class="btn naranja ancho" id="admCrear">Crear código de administrador</button>`}</div>`}
       ${linksActivos(t).length ? `<div class="tarjeta"><h2>Links activos</h2>${linksActivos(t).map(l => `<div class="fila-link"><div style="flex:1"><b>${l.tipo === 'arbitro' ? 'Árbitro' + (l.nombre ? ': ' + esc(l.nombre) : '') : 'Inscripción: ' + esc(nombreEq(l.equipo))}</b><div class="nota" style="margin:0">${l.tipo === 'arbitro' ? (l.partidos || []).length + ' partido' + ((l.partidos || []).length === 1 ? '' : 's') + ' · ' : ''}vence ${esc(venceTxt(l))}</div></div><button class="mini" data-lks="${esc(l.token)}" aria-label="Compartir">${ICO.compartir}</button><button class="mini" data-lkq="${esc(l.token)}" aria-label="Desactivar">${ICO.borrar}</button></div>`).join('')}</div>` : ''}
       <div class="tarjeta"><h2>Respaldo</h2>
         <p class="nota" style="margin:0 0 10px">Guarda una copia del torneo (por WhatsApp, Drive o correo) para no perderlo si cambias de celular.</p>
@@ -2646,9 +2925,10 @@
       </div>
       <div class="tarjeta"><h2>Torneos</h2>
         ${otros.map(o => `<button class="eq-fila" data-t="${esc(o.id)}" style="margin-bottom:8px">${DP.icono(o.deporte, 26)}<div class="nom"><b>${esc(o.nombre)}</b><span>${esc(DP.deporte(o.deporte).nombre)} · ${o.equipos.length} ${DP.etiquetas(o).varios}</span></div>${ICO.chev}</button>`).join('')}
-        <div class="fila-btns"><button class="btn suave" id="nuevoT">${ICO.mas} Nuevo torneo</button><button class="btn rojo" id="delT">${ICO.borrar} Borrar este</button></div>
+        <div class="fila-btns"><button class="btn suave" id="nuevoT">${ICO.mas} Nuevo torneo</button>${t.monitor && t.monitor.admin ? '' : `<button class="btn rojo" id="delT">${ICO.borrar} Borrar este</button>`}</div>
+        <button class="btn suave ancho" id="abrirAdm" style="margin-top:8px">${ICO.llave} Abrir con código de administrador</button>
       </div>
-      <p class="nota" style="text-align:center">Pitazo · tus datos se guardan solo en este celular.</p>`;
+      <p class="nota" style="text-align:center">Pitazo · ${t.monitor && t.monitor.activo ? 'este torneo se sincroniza con el servidor de Pitazo.' : 'tus datos se guardan solo en este celular.'}</p>`;
 
     const entero = (id, min, max, def) => { const v = parseInt($('#' + id).value, 10); return isNaN(v) ? def : Math.max(min, Math.min(max, v)); };
     const aplicar = () => {
@@ -2700,8 +2980,23 @@
     $$('[data-lks]').forEach(b => { b.onclick = () => { const l = linksActivos(t).find(x => x.token === b.dataset.lks); if (!l) return; if (l.tipo === 'arbitro') compartirTexto('Link del árbitro', textoLinkArbitro(t, l)); else { const e = equipo(l.equipo); if (e) hojaLinkInscripcion(e); } }; });
     $$('[data-lkq]').forEach(b => { b.onclick = async () => { const l = linksActivos(t).find(x => x.token === b.dataset.lkq); if (!l) return; if (await confirmar('El link dejará de funcionar.', 'Desactivar', true) && await quitarLink(t, l)) { render(); toast('Link desactivado.'); } }; });
     $('#nuevoT').onclick = () => abrir({ tipo: 'nuevo' });
-    $$('[data-t]').forEach(b => { b.onclick = () => { db.actual = b.dataset.t; guardar(); ir('inicio'); }; });
-    $('#delT').onclick = async () => {
+    $$('[data-t]').forEach(b => { b.onclick = () => { db.actual = b.dataset.t; guardar(); programarSinc(500); ir('inicio'); }; });
+    $('#abrirAdm').onclick = () => hojaAbrirAdmin('');
+    if ($('#admCrear')) $('#admCrear').onclick = () => crearClaveAdmin(t, false);
+    if ($('#admCambiar')) $('#admCambiar').onclick = () => crearClaveAdmin(t, true);
+    if ($('#admShare')) $('#admShare').onclick = () => compartirTexto('Administrar ' + t.nombre, textoAdmin(t));
+    if ($('#admQuitar')) $('#admQuitar').onclick = async () => {
+      if (!(await confirmar('Quienes abrieron el torneo con el código de administrador dejarán de poder editarlo.', 'Quitar código', true))) return;
+      try { await Nube.adminQuitar(t.monitor.codigo, t.monitor.secreto); delete t.monitor.claveAdmin; guardar(true, true); render(); toast('Código de administrador quitado.'); } catch (e) { toast(e.message); }
+    };
+    if ($('#admSalir')) $('#admSalir').onclick = async () => {
+      if (!(await confirmar('El torneo se quita solo de este dispositivo. En el servidor y en los demás dispositivos sigue igual.', 'Quitar de aquí', true))) return;
+      db.torneos = db.torneos.filter(x => x.id !== t.id);
+      db.actual = db.torneos.length ? db.torneos[0].id : null;
+      guardar(true, true); ir('inicio');
+    };
+    if ($('#admReabrir')) $('#admReabrir').onclick = () => hojaAbrirAdmin(t.monitor.codigo);
+    if ($('#delT')) $('#delT').onclick = async () => {
       if (await confirmar(`Se borrará «${t.nombre}» con todos sus equipos y partidos. Haz un respaldo antes si lo quieres conservar.`, 'Borrar torneo', true)) {
         db.torneos = db.torneos.filter(x => x.id !== t.id);
         db.actual = db.torneos.length ? db.torneos[0].id : null;
@@ -2765,9 +3060,9 @@
   if (AppP) {
     AppP.addListener('backButton', () => { if (!atras()) AppP.exitApp(); });
     AppP.addListener('pause', () => { guardar(true, true); });
-    AppP.addListener('resume', () => { programarPublicacion(true); programarRecoger(500); });
+    AppP.addListener('resume', () => { programarPublicacion(true); programarRecoger(500); programarSinc(300); });
   }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) guardar(true, true); else if (!LINK) programarRecoger(500); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) guardar(true, true); else if (!LINK) { programarRecoger(500); programarSinc(300); } });
   window.addEventListener('online', () => programarPublicacion(true));
 
   cargar().then(() => {
@@ -2779,5 +3074,12 @@
     if (vivo) nav.pila = [{ tipo: 'partido', id: vivo.id }];
     render();
     programarRecoger(1500);
+    programarSinc(2000);
+    const h = location.hash.slice(1);
+    if (!nativo && document.body.dataset.modo === 'admin') {
+      const c = Nube.normalizarCodigo(h);
+      const ya = c && db.torneos.find(x => x.monitor && x.monitor.codigo === c);
+      if (ya) { db.actual = ya.id; render(); programarSinc(500); } else if (c || !db.torneos.length) hojaAbrirAdmin(c || '');
+    }
   });
 })();

@@ -48,6 +48,7 @@
           /limite/.test(msg) ? 'El servidor llegó a su límite.' :
           'El servidor respondió con error ' + r.status + (msg ? ': ' + msg.slice(0, 120) : ''));
         err.status = r.status;
+        if (/clave incorrecta/.test(msg)) err.clave = true;
         throw err;
       }
       return await r.json();
@@ -58,9 +59,19 @@
     } finally { clearTimeout(t); }
   }
 
+  // Código de administrador: 12 caracteres (se muestra como XXXX-XXXX-XXXX).
+  function normalizarClave(txt) {
+    const s = String(txt || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return /^[2-9A-HJKMNP-Z]{12}$/.test(s) ? s : null;
+  }
+
   const api = {
-    nuevoCodigo, nuevoSecreto, normalizarCodigo,
-    publicar: (codigo, secreto, datos, escudos) => rpc('pitazo_publicar', { p_codigo: codigo, p_secreto: secreto, p_datos: datos, p_escudos: escudos }, 30000),
+    nuevoCodigo, nuevoSecreto, normalizarCodigo, normalizarClave,
+    // base: versión del servidor que conoce este dispositivo; si otro publicó después, responde { conflicto, datos }.
+    publicar: (codigo, secreto, datos, escudos, base) => rpc('pitazo_publicar', { p_codigo: codigo, p_secreto: secreto, p_datos: datos, p_escudos: escudos, p_base: base == null ? null : base }, 30000),
+    adminCrear: (codigo, secreto) => rpc('pitazo_admin_crear', { p_codigo: codigo, p_secreto: secreto }),
+    adminQuitar: (codigo, secreto) => rpc('pitazo_admin_quitar', { p_codigo: codigo, p_secreto: secreto }),
+    adminEntrar: (codigo, clave) => rpc('pitazo_admin_entrar', { p_codigo: codigo, p_clave: clave }, 30000),
     ver: (codigo, version, conEscudos) => rpc('pitazo_ver', { p_codigo: codigo, p_version: version || 0, p_escudos: conEscudos !== false }, 20000),
     borrar: (codigo, secreto) => rpc('pitazo_borrar', { p_codigo: codigo, p_secreto: secreto }),
     // Links para árbitros y delegados
