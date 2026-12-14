@@ -3,10 +3,10 @@
 (function () {
   'use strict';
 
-  const T = window.Torneo, ES = window.Escudos, Nube = window.Nube, V = window.Vistas, DP = window.Deportes, TJ = window.Tarjeta;
+  const T = window.Torneo, ES = window.Escudos, Nube = window.Nube, V = window.Vistas, DP = window.Deportes, TJ = window.Tarjeta, Envivo = window.Envivo, QR = window.qrcode;
   const Cap = window.Capacitor;
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
-  const VERSION = '2.5.0';
+  const VERSION = '2.6.0';
   const AppP = nativo && Cap.Plugins ? Cap.Plugins.App : null;
   const Share = nativo && Cap.Plugins ? Cap.Plugins.Share : null;
   const FS = nativo && Cap.Plugins ? Cap.Plugins.Filesystem : null;
@@ -22,7 +22,10 @@
     reloj: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg>',
     guante: '<svg viewBox="0 0 24 24"><path d="M7 21v-7l-2-3V7a1.5 1.5 0 0 1 3 0v3V4a1.5 1.5 0 0 1 3 0v6V3a1.5 1.5 0 0 1 3 0v7V5a1.5 1.5 0 0 1 3 0v9c0 3-2 5-4 6v1z"/></svg>',
     cambiar: '<svg viewBox="0 0 24 24"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg>',
-    compartir: '<svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>'
+    compartir: '<svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
+    vivo: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>',
+    noticia: '<svg viewBox="0 0 24 24"><path d="M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4"/></svg>',
+    abrir: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>'
   };
   const FASE = V.FASE, RANGO = V.RANGO;
   const per = (n) => V.per(t, n);
@@ -139,7 +142,12 @@
       if (p.lugar) p.lugar = String(p.lugar);
       p.ajedrez = ['1-0', '0-1', 'tablas'].indexOf(p.ajedrez) >= 0 ? p.ajedrez : null;
       p.wo = !!p.wo; p.suizo = !!p.suizo; p.desempate = !!p.desempate;
+      p.transmision = limpiarTransmision(p.transmision); if (!p.transmision) delete p.transmision;
     }
+    d.transmision = limpiarTransmision(d.transmision); if (!d.transmision) delete d.transmision;
+    d.noticias = (Array.isArray(d.noticias) ? d.noticias : []).filter(n => n && typeof n.id === 'string' && typeof n.titulo === 'string')
+      .map(n => ({ id: n.id, titulo: n.titulo.slice(0, 200), texto: String(n.texto || '').slice(0, 6000), fecha: num(n.fecha, 0), partido: typeof n.partido === 'string' ? n.partido : null, auto: !!n.auto && !n.editada }))
+      .sort((a, b) => b.fecha - a.fecha).slice(0, 200);
     d.byes = Array.isArray(d.byes) ? d.byes.filter(b => b && typeof b.equipo === 'string').map(b => ({ ronda: Math.round(num(b.ronda, 1)), equipo: b.equipo })) : [];
     if (d.llave && Array.isArray(d.llave.rondas) && Array.isArray(d.llave.primera)) {
       d.llave = { rondas: d.llave.rondas.filter(r => RANGO[r] !== undefined), primera: d.llave.primera.map(x => Array.isArray(x) ? [typeof x[0] === 'string' ? x[0] : null, typeof x[1] === 'string' ? x[1] : null] : [null, null]) };
@@ -147,6 +155,12 @@
     T.normalizar(d);
     T.limpiarFaseFinal(d); // fase final armada antes de terminar la liga (versiones anteriores)
     return d;
+  }
+
+  function limpiarTransmision(x) {
+    if (!x || typeof x !== 'object' || !Envivo) return null;
+    const a = Envivo.analizar(x.url);
+    return a ? { url: a.url, plataforma: a.plataforma } : null;
   }
 
   function aplicar(r) {
@@ -270,14 +284,21 @@
     $$('#tabs button').forEach(b => b.classList.toggle('activo', b.dataset.tab === nav.tab));
     const tabEq = $('#tabs [data-tab="equipos"]');
     if (tabEq && tabEq.lastChild) tabEq.lastChild.textContent = t ? DP.etiquetas(t).Varios : 'Equipos';
-    if (!t) { cabecera('Pitazo Monitor', 'Torneos en vivo'); vistaCodigo(); pintarEstado(); return; }
     const arriba = nav.pila[nav.pila.length - 1];
+    const tabVivo = $('#tabs [data-tab="envivo"]');
+    if (tabVivo) tabVivo.hidden = !(t && transmisiones().length);
+    if (nav.tab === 'envivo' && !(t && transmisiones().length)) nav.tab = 'inicio';
+    if (!(t && nav.tab === 'envivo' && !arriba)) ocultarEscenario();
+    if (arriba && arriba.tipo === 'noticias') { vistaNoticias(); pintarEstado(); return; }
+    if (!t) { cabecera('Pitazo Monitor', 'Torneos en vivo'); vistaCodigo(); pintarEstado(); return; }
     if (arriba && arriba.tipo === 'partido') vistaPartido(arriba.id);
     else if (arriba && arriba.tipo === 'equipo') vistaEquipo(arriba.id);
     else if (arriba && arriba.tipo === 'jugador') vistaJugador(arriba.id);
     else if (nav.tab === 'partidos') vistaPartidos();
     else if (nav.tab === 'tabla') vistaTablas();
     else if (nav.tab === 'equipos') vistaEquipos();
+    else if (nav.tab === 'envivo') vistaEnVivo();
+    else if (nav.tab === 'noticias') vistaNoticias();
     else vistaInicio();
     pintarEstado();
     // reloj y cuentas regresivas de los partidos en vivo
@@ -317,6 +338,7 @@
         <input class="entrada codigo-in" id="cod" maxlength="7" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="QMB-482" aria-label="Código del torneo">
         <button class="btn naranja ancho" id="ver" style="margin-top:12px">Ver torneo</button>
       </div>
+      <button class="tarjeta acceso-not" id="verNoticias"><span class="ico-not">${ICO.noticia}</span><div><b>Noticias deportivas</b><span>Locales, regionales, nacionales y mundiales</span></div>${ICO.chev}</button>
       ${l.length ? `<div class="seccion">Torneos que sigues</div><div class="lista-eq">${l.map(x => `<button class="eq-fila" data-cod="${esc(x.c)}"><div class="nom"><b>${esc(x.n || x.c)}</b><span>${esc(x.c)}</span></div>${ICO.chev}</button>`).join('')}</div>` : ''}`;
     const inp = $('#cod');
     inp.oninput = () => {
@@ -327,6 +349,7 @@
     inp.onkeydown = (e) => { if (e.key === 'Enter') seguir(inp.value); };
     $('#ver').onclick = () => seguir(inp.value);
     $$('[data-cod]').forEach(b => { b.onclick = () => seguir(b.dataset.cod); });
+    $('#verNoticias').onclick = () => abrir({ tipo: 'noticias' });
   }
 
   // ---------- Inicio ----------
@@ -424,6 +447,134 @@
     enlazarVer();
   }
 
+  // ---------- Transmisiones en vivo ----------
+  // El reproductor vive fuera de #view para que no se reinicie cada vez que llega un cambio del torneo.
+  const $esc = $('#escenario');
+  let vivoSel = null;
+  function transmisiones() {
+    if (!t) return [];
+    const l = [];
+    const ps = t.partidos.filter(p => p.transmision).sort((a, b) => (a.estado === 'envivo' ? 0 : a.estado === 'pendiente' ? 1 : 2) - (b.estado === 'envivo' ? 0 : b.estado === 'pendiente' ? 1 : 2));
+    for (const p of ps) l.push({ clave: p.id, p, tr: p.transmision, etiqueta: nombreEq(p.local) + ' vs ' + nombreEq(p.visita) });
+    if (t.transmision) l.push({ clave: 'torneo', p: null, tr: t.transmision, etiqueta: 'Transmisión del torneo' });
+    return l;
+  }
+  function elegida(l) {
+    return l.find(x => x.clave === vivoSel) || l.find(x => x.p && x.p.estado === 'envivo') || l.find(x => !x.p) || l[0];
+  }
+  function ocultarEscenario() {
+    if ($esc.hidden && !$esc.dataset.clave) return;
+    $esc.hidden = true; $esc.replaceChildren(); $esc.dataset.clave = '';
+  }
+  function qrDe(url) {
+    try { const q = QR(0, 'M'); q.addData(url); q.make(); return q.createDataURL(6, 8); } catch (e) { return ''; }
+  }
+  function mostrarEscenario(item) {
+    const a = Envivo.analizar(item.tr.url);
+    if (!a) { ocultarEscenario(); return; }
+    const clave = item.clave + '|' + a.url;
+    $esc.hidden = false;
+    if ($esc.dataset.clave === clave) return; // ya está sonando: no se recarga
+    $esc.dataset.clave = clave;
+    const plat = Envivo.PLATAFORMAS[a.plataforma];
+    if (a.embed) {
+      const f = document.createElement('iframe');
+      f.src = Envivo.reproductor(a, nativo ? WEB : '');
+      f.title = 'Transmisión en vivo · ' + plat.nombre;
+      f.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+      f.setAttribute('allowfullscreen', '');
+      f.setAttribute('referrerpolicy', 'strict-origin');
+      const caja = document.createElement('div'); caja.className = 'video-caja'; caja.appendChild(f);
+      $esc.replaceChildren(caja);
+    } else {
+      $esc.innerHTML = `<div class="vivo-externo" style="--plat:${esc(plat.color)}">
+        <div class="ve-txt"><div class="vivo-etq">● En vivo en ${esc(plat.nombre)}</div><b>${esc(item.etiqueta)}</b>
+          <p>${esc(plat.nombre)} no permite ver sus transmisiones dentro de otras páginas. Ábrela en la app o escanea el código con otro celular.</p>
+          <a class="btn naranja" href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${ICO.abrir} Abrir en ${esc(plat.nombre)}</a></div>
+        <img class="ve-qr" src="${esc(qrDe(a.url))}" alt="Código QR de la transmisión" width="150" height="150"></div>`;
+    }
+  }
+  function vistaEnVivo() {
+    const l = transmisiones();
+    const it = elegida(l);
+    cabecera('En vivo', t.nombre);
+    mostrarEscenario(it);
+    const a = Envivo.analizar(it.tr.url);
+    let h = '';
+    if (l.length > 1) h += `<div class="chips">${l.map(x => `<button class="chip${x === it ? ' on' : ''}" data-tr="${esc(x.clave)}">${x.p && x.p.estado === 'envivo' ? '<span class="punto-vivo"></span>' : ''}${esc(x.etiqueta)}</button>`).join('')}</div>`;
+    if (it.p) {
+      if (it.p.estado === 'envivo') h += marcadorVivo(it.p, false);
+      else h += tarjetaPartido(it.p);
+    } else {
+      const vivos = ordenados().filter(p => p.estado === 'envivo');
+      h += vivos.map(p => marcadorVivo(p, false)).join('');
+    }
+    if (a && a.embed) h += `<a class="btn suave ancho" href="${esc(a.url)}" target="_blank" rel="noopener noreferrer" style="margin-top:6px">${ICO.abrir} Ver en ${esc(Envivo.nombre(a.plataforma))}</a><p class="nota">El video empieza sin sonido: tócalo para activar el audio.</p>`;
+    $view.innerHTML = h;
+    $$('[data-tr]').forEach(b => { b.onclick = () => { vivoSel = b.dataset.tr; render(); }; });
+    enlazarVer();
+  }
+
+  // ---------- Noticias ----------
+  const AMBITOS = [['local', 'Local'], ['regional', 'Regional'], ['nacional', 'Nacional'], ['mundial', 'Mundial']];
+  const cacheNot = {};
+  let subNot = null, abiertaNot = null;
+  function haceTxt(ms) {
+    const m = Math.max(0, Math.round((Date.now() - ms) / 60000));
+    if (m < 60) return 'hace ' + Math.max(1, m) + ' min';
+    const h = Math.round(m / 60);
+    return h < 24 ? 'hace ' + h + ' h' : 'hace ' + Math.round(h / 24) + ' d';
+  }
+  async function cargarNoticias(amb, forzar) {
+    const c = cacheNot[amb];
+    if (c && (c.cargando || (!forzar && Date.now() - c.hora < 10 * 60000))) return;
+    cacheNot[amb] = Object.assign({}, c, { cargando: true });
+    try {
+      const r = await Nube.noticias(amb, 40);
+      cacheNot[amb] = { hora: Date.now(), lista: Array.isArray(r.noticias) ? r.noticias : [] };
+    } catch (e) {
+      cacheNot[amb] = { hora: Date.now() - 9 * 60000, lista: (c && c.lista) || [], error: 'No se pudieron cargar las noticias. Revisa la conexión.' };
+    }
+    const arriba = nav.pila[nav.pila.length - 1];
+    if ((nav.tab === 'noticias' || (arriba && arriba.tipo === 'noticias')) && subNot === amb) render();
+  }
+  function vistaNoticias() {
+    const delTorneo = t && t.noticias && t.noticias.length;
+    if (!subNot || (subNot === 'torneo' && !delTorneo)) subNot = delTorneo ? 'torneo' : 'local';
+    cabecera('Noticias', t ? t.nombre : 'Deportes');
+    const pest = (delTorneo ? [['torneo', 'Torneo']] : []).concat(AMBITOS);
+    let h = `<div class="subtabs envolver">${pest.map(x => `<button class="chip ${x[0] === subNot ? 'on' : ''}" data-sn="${x[0]}">${x[1]}</button>`).join('')}</div>`;
+    if (subNot === 'torneo') {
+      h += t.noticias.map(n => {
+        const pp = n.partido && t.partidos.find(p => p.id === n.partido);
+        const parr = n.texto.split(/\n\n+/).filter(Boolean);
+        const abierta = abiertaNot === n.id;
+        return `<article class="tarjeta noticia-t"><div class="nota" style="margin:0 0 4px">${esc(fechaLarga(n.fecha))}</div>
+          ${pp ? `<div class="not-eqs">${escudo(pp.local, 24)}${escudo(pp.visita, 24)}</div>` : ''}
+          <h3 class="not-tit">${esc(n.titulo)}</h3>${(abierta ? parr : parr.slice(0, 1)).map(x => `<p class="not-txt">${esc(x)}</p>`).join('')}
+          <div class="fila-btns">${parr.length > 1 ? `<button class="btn suave" data-leer="${esc(n.id)}">${abierta ? 'Ver menos' : 'Leer completa'}</button>` : ''}${pp ? `<button class="btn suave" data-ver="${esc(pp.id)}">Ver partido</button>` : ''}</div></article>`;
+      }).join('');
+    } else {
+      const c = cacheNot[subNot];
+      if (!c || (!c.lista && c.cargando)) { h += '<div class="cargando">Cargando noticias…</div>'; cargarNoticias(subNot); }
+      else {
+        if (Date.now() - c.hora > 10 * 60000) cargarNoticias(subNot);
+        if (c.error) h += `<p class="nota" style="color:var(--rojo)">${esc(c.error)}</p>`;
+        h += (c.lista || []).map(n => `<a class="tarjeta nota-medio" href="${esc(n.enlace)}" target="_blank" rel="noopener noreferrer">
+          ${n.imagen && /^https:\/\//.test(n.imagen) ? `<img src="${esc(n.imagen)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}
+          <div class="nm-txt"><b>${esc(n.titulo)}</b>${n.resumen ? `<p>${esc(n.resumen)}</p>` : ''}<span>${esc(n.medio || '')} · ${esc(haceTxt(Date.parse(n.publicada)))}</span></div></a>`).join('') ||
+          '<div class="vacio-msg"><strong>Sin noticias por ahora</strong>Vuelve en un rato: se actualizan cada media hora.</div>';
+        h += '<p class="nota" style="text-align:center">Titulares de los medios; al tocar uno se abre la nota completa en su página.</p>';
+      }
+    }
+    $view.innerHTML = h;
+    $$('.nota-medio img').forEach(img => { img.addEventListener('error', () => img.remove(), { once: true }); });
+    $$('[data-sn]').forEach(b => { b.onclick = () => { subNot = b.dataset.sn; render(); $view.scrollTop = 0; }; });
+    $$('[data-leer]').forEach(b => { b.onclick = () => { abiertaNot = abiertaNot === b.dataset.leer ? null : b.dataset.leer; render(); }; });
+    enlazarVer();
+  }
+  function fechaLarga(ms) { try { return new Date(ms).toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' }); } catch (e) { return ''; } }
+
   // ---------- Partidos ----------
   function vistaPartidos() {
     cabecera('Partidos', t.nombre);
@@ -483,7 +634,10 @@
       h += `<div class="tabla-wrap" style="margin-bottom:12px"><table class="t"><tbody>${ft ? fila('Moñonas', ft[0].monona, ft[1].monona) + fila('Embocinadas', ft[0].embocinada, ft[1].embocinada) + fila('Mechas', ft[0].mecha, ft[1].mecha) + fila('Manos', ft[0].mano, ft[1].mano) : ''}${f !== 'voleibol' && f !== 'tejo' ? fila('Faltas', a.f, b.f) : ''}${f !== 'baloncesto' && f !== 'tejo' ? fila('Amarillas', a.a, b.a) + fila('Rojas', a.r, b.r) : ''}${f !== 'tejo' && (f !== 'voleibol' || t.config.tmPorSet > 0) ? fila('Tiempos muertos', a.tm, b.tm) : ''}</tbody></table></div>
         <div class="seccion">Jugadas</div><div class="tarjeta" style="padding:4px 10px">${lineaTiempo(p)}</div>`;
     }
+    const tr = p.transmision || (p.estado === 'envivo' && t.transmision);
+    if (tr) h = `<button class="btn rojo-vivo ancho" id="verTr" style="margin-bottom:12px">${ICO.vivo} Ver la transmisión en ${esc(Envivo.nombre(tr.plataforma))}</button>` + h;
     $view.innerHTML = h;
+    if ($('#verTr')) $('#verTr').onclick = () => { vivoSel = p.transmision ? p.id : 'torneo'; ir('envivo'); };
   }
 
   // ---------- Tablas ----------

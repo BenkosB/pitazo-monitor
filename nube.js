@@ -80,6 +80,8 @@
     orgGuardar: (id, token, datos) => rpc('pitazo_org_guardar', { p_id: id || null, p_token: token, p_datos: datos }, 30000),
     ping: (dispositivo, tipo, version, plataforma, codigo) => rpc('pitazo_ping', { p_dispositivo: dispositivo, p_tipo: tipo, p_version: version || null, p_plataforma: plataforma || null, p_org: orgId, p_codigo: codigo || null }, 15000),
     panel: (clave) => rpc('pitazo_panel', { p_clave: clave }, 30000),
+    // Noticias deportivas de medios (local, regional, nacional o mundial).
+    noticias: (ambito, limite) => rpc('pitazo_noticias', { p_ambito: ambito || null, p_limite: limite || 30 }, 20000),
     ver: (codigo, version, conEscudos) => rpc('pitazo_ver', { p_codigo: codigo, p_version: version || 0, p_escudos: conEscudos !== false }, 20000),
     borrar: (codigo, secreto) => rpc('pitazo_borrar', { p_codigo: codigo, p_secreto: secreto }),
     // Links para árbitros y delegados

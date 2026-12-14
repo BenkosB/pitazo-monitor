@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const T = window.Torneo, ES = window.Escudos, PL = window.Planilla, V = window.Vistas, DP = window.Deportes, Tarjeta = window.Tarjeta;
+  const T = window.Torneo, ES = window.Escudos, PL = window.Planilla, V = window.Vistas, DP = window.Deportes, Tarjeta = window.Tarjeta, Envivo = window.Envivo, Cronica = window.Cronica;
   const Cap = window.Capacitor;
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const plug = (n) => (nativo && Cap.Plugins ? Cap.Plugins[n] : null);
@@ -38,7 +38,9 @@
     listo: '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>',
     pito: '<svg viewBox="0 0 24 24"><circle cx="9" cy="14" r="5"/><path d="M12 10l9-4v4l-6 2"/><circle cx="9" cy="14" r="1.2"/></svg>',
     foto: '<svg viewBox="0 0 24 24"><circle cx="12" cy="9" r="4"/><path d="M4 21c1-4 4.5-6 8-6s7 2 8 6"/></svg>',
-    llave: '<svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg>'
+    llave: '<svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg>',
+    vivo: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>',
+    noticia: '<svg viewBox="0 0 24 24"><path d="M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4"/></svg>'
   };
 
   // ---------- Estado ----------
@@ -103,6 +105,8 @@
       tGuardar = setTimeout(hacerL, 250);
       return;
     }
+    const tc = torneo();
+    if (tc && Cronica) { try { Cronica.sincronizar(tc); } catch (e) { /* la crónica nunca debe impedir guardar */ } }
     if (!sinPublicar) programarPublicacion();
     const hacer = async () => {
       const raw = JSON.stringify(db);
@@ -121,7 +125,7 @@
 
   // ---------- Monitor en vivo (publicación en el servidor) ----------
   const MONITOR_URL = 'https://benkosb.github.io/pitazo-monitor/';
-  const VERSION = '2.5.0';
+  const VERSION = '2.6.0';
   const Nube = window.Nube;
   let tPub = null, pubEnCurso = false, pubPendiente = false;
   const estadoPub = { ok: null, txt: '', hora: 0 };
@@ -299,7 +303,7 @@
       const claves = new Set(Object.keys(local).concat(Object.keys(base || {})));
       for (const k of claves) {
         if (VOLATIL.indexOf(k) >= 0) continue;
-        if (k === 'equipos' || k === 'partidos') { r[k] = fusionarLista(k, base && base[k], local[k], remoto[k]); continue; }
+        if (k === 'equipos' || k === 'partidos' || k === 'noticias') { r[k] = fusionarLista(k, base && base[k], local[k], remoto[k]); continue; }
         if (firma(local[k]) !== firma(base ? base[k] : undefined)) { if (local[k] === undefined) delete r[k]; else r[k] = local[k]; }
       }
       r.publicado = local.publicado; r.firmaEscudos = local.firmaEscudos;
@@ -617,6 +621,95 @@
             p2.querySelector('[data-si]').onclick = () => compartirTexto('Administrar ' + t.nombre, textoAdmin(t, r.clave));
           }, () => { if (torneo() === t && nav.tab === 'ajustes') render(); cargarAdmins(t); });
         } catch (e) { toast('No se pudo crear: ' + e.message, 6000); }
+      };
+    });
+  }
+
+  // ---------- Transmisiones en vivo ----------
+  // Un link general del torneo y, si se quiere, uno por partido. YouTube y Facebook se ven dentro del monitor;
+  // TikTok e Instagram se abren en su app (botón y QR en el monitor).
+  function textoPlataforma(a) {
+    if (!a) return 'Pega un link de YouTube, Facebook, TikTok o Instagram.';
+    const n = Envivo.nombre(a.plataforma);
+    if (a.embed) return `${n}: se verá dentro del monitor.`;
+    if (a.plataforma === 'youtube') return 'YouTube: este link abre el canal. Para verlo dentro del monitor, usa el link del video en vivo (youtube.com/live/… o youtube.com/watch?v=…).';
+    if (a.plataforma === 'facebook') return 'Facebook: este link se abrirá en la app de Facebook. Para verlo dentro del monitor, usa el link del video (facebook.com/…/videos/…).';
+    return `${n} no deja ver sus transmisiones dentro de otras páginas: el monitor mostrará un botón y un código QR para abrirla en ${n}.`;
+  }
+  function hojaTransmision(p) {
+    const t = torneo();
+    const actual = p ? p.transmision : t.transmision;
+    abrirHoja(`<h3>${p ? 'Transmisión del partido' : 'Transmisión del torneo'}</h3>
+      <p class="nota" style="margin:0 0 10px">${p ? esc(nombreEq(p.local)) + ' vs ' + esc(nombreEq(p.visita)) + '. Mientras este partido esté en juego, el monitor muestra esta transmisión.' : 'Se muestra en el monitor cuando no hay un partido con transmisión propia.'}</p>
+      <label class="campo">Link de la transmisión<input id="trUrl" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://www.youtube.com/live/…" value="${esc(actual ? actual.url : '')}"></label>
+      <p class="nota" id="trInfo" role="status"></p>
+      <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button>${actual ? '<button class="btn claro" data-quitar>Quitar</button>' : ''}<button class="btn naranja" data-si>Guardar</button></div>`, (pn) => {
+      const inp = $('#trUrl', pn), info = $('#trInfo', pn);
+      const ver = () => { const a = inp.value.trim() ? Envivo.analizar(inp.value) : null; info.textContent = inp.value.trim() && !a ? 'Ese link no es de YouTube, Facebook, TikTok ni Instagram.' : textoPlataforma(a); info.style.color = inp.value.trim() && !a ? 'var(--rojo)' : ''; return a; };
+      inp.oninput = ver; ver();
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      const fijar = (v) => { if (p) { if (v) p.transmision = v; else delete p.transmision; } else if (v) t.transmision = v; else delete t.transmision; guardar(true); cerrarHoja(); render(); };
+      if (pn.querySelector('[data-quitar]')) pn.querySelector('[data-quitar]').onclick = () => { fijar(null); toast('Transmisión quitada.'); };
+      pn.querySelector('[data-si]').onclick = () => {
+        const a = ver();
+        if (!a) { toast('Revisa el link.'); return; }
+        fijar({ url: a.url, plataforma: a.plataforma });
+        toast(t.monitor && t.monitor.activo ? 'Listo: el monitor ya puede mostrar la transmisión.' : 'Guardado. Publica el torneo en el monitor para que el público la vea.', 5000);
+      };
+    });
+  }
+  $acc.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-trans]');
+    if (b) { const p = partido(b.dataset.trans); if (p) hojaTransmision(p); }
+  });
+
+  // ---------- Noticias del torneo ----------
+  const fechaNoticia = (ms) => { try { return new Date(ms).toLocaleDateString('es-CO', { weekday: 'short', day: 'numeric', month: 'short' }); } catch (e) { return ''; } };
+  const noticiasDe = (t) => (t.noticias || []).slice().sort((a, b) => (b.fecha || 0) - (a.fecha || 0));
+  function tarjetaNoticia(n, completa) {
+    const pp = n.partido && partido(n.partido);
+    const parr = String(n.texto || '').split(/\n\n+/);
+    return `<div class="tarjeta noticia-t" ${completa ? '' : `data-not="${esc(n.id)}"`}>
+      <div class="nota" style="margin:0 0 4px">${esc(fechaNoticia(n.fecha))}${n.auto && !n.editada ? ' · automática' : n.editada ? ' · editada' : ''}</div>
+      ${pp ? `<div class="not-eqs">${escudo(pp.local, 22)}${escudo(pp.visita, 22)}</div>` : ''}
+      <h3 class="not-tit">${esc(n.titulo)}</h3>
+      ${(completa ? parr : parr.slice(0, 1)).map(x => `<p class="not-txt">${esc(x)}</p>`).join('')}
+      ${completa ? `<div class="fila-btns" style="margin-top:8px"><button class="btn suave" data-ned="${esc(n.id)}">${ICO.lapiz} Editar</button><button class="btn claro" data-nq="${esc(n.id)}">${ICO.borrar} Quitar</button></div>` : ''}</div>`;
+  }
+  function vistaNoticiasTorneo() {
+    const t = torneo();
+    cabecera('Noticias', t.nombre, `<button class="icono" id="nNueva" aria-label="Escribir noticia">${ICO.mas}</button>`);
+    const ns = noticiasDe(t);
+    $view.innerHTML = `<p class="nota" style="margin:0 0 10px">Cada partido terminado genera su crónica con el resultado, ${fam() === 'goles' ? 'los goles, ' : ''}las expulsiones y la figura. Puedes editarlas o quitarlas, y escribir otras. ${t.monitor && t.monitor.activo ? 'Se ven en el monitor.' : 'Se verán en el monitor cuando publiques el torneo.'}</p>` +
+      (ns.length ? ns.map(n => tarjetaNoticia(n, true)).join('') : '<div class="vacio-msg"><strong>Aún no hay noticias</strong>Aparecen solas cuando termina cada partido.</div>');
+    $('#nNueva').onclick = () => hojaNoticia(null);
+    $$('[data-ned]').forEach(b => { b.onclick = () => hojaNoticia(t.noticias.find(n => n.id === b.dataset.ned)); });
+    $$('[data-nq]').forEach(b => {
+      b.onclick = async () => {
+        const n = t.noticias.find(x => x.id === b.dataset.nq);
+        if (!n || !(await confirmar('La noticia deja de verse en el monitor.', 'Quitar noticia', true))) return;
+        if (n.partido) { t.noticiasQuitadas = t.noticiasQuitadas || {}; t.noticiasQuitadas[n.partido] = true; }
+        t.noticias = t.noticias.filter(x => x !== n);
+        guardar(true); render(); toast('Noticia quitada.');
+      };
+    });
+  }
+  function hojaNoticia(n) {
+    const t = torneo();
+    abrirHoja(`<h3>${n ? 'Editar noticia' : 'Nueva noticia'}</h3>
+      <label class="campo">Título<input id="nTit" maxlength="140" value="${esc(n ? n.titulo : '')}"></label>
+      <label class="campo">Texto<textarea id="nTxt" rows="9" maxlength="4000">${esc(n ? n.texto : '')}</textarea></label>
+      ${n && n.auto && !n.editada ? '<p class="nota">Al editarla deja de actualizarse sola si cambia el resultado.</p>' : ''}
+      <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn naranja" data-si>Guardar</button></div>`, (pn) => {
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      pn.querySelector('[data-si]').onclick = () => {
+        const tit = $('#nTit', pn).value.trim(), txt = $('#nTxt', pn).value.trim().replace(/\r/g, '');
+        if (tit.length < 4) { toast('Escribe un título.'); return; }
+        if (n) { n.titulo = tit; n.texto = txt; n.editada = true; delete n.firma; } else {
+          t.noticias = t.noticias || [];
+          t.noticias.push({ id: 'm-' + T.uid(), auto: false, titulo: tit, texto: txt, fecha: Date.now(), autor: db.perfil && db.perfil.nombre });
+        }
+        guardar(true); cerrarHoja(); render(); toast('Noticia guardada.');
       };
     });
   }
@@ -1037,6 +1130,7 @@
     else if (arriba && arriba.tipo === 'jugador') vistaJugador(arriba.id);
     else if (arriba && arriba.tipo === 'partido') { vistaPartido(arriba.id); const p = partido(arriba.id); enVivo = !!(p && p.estado === 'envivo'); }
     else if (arriba && arriba.tipo === 'nuevo') vistaBienvenida(true);
+    else if (arriba && arriba.tipo === 'noticias') vistaNoticiasTorneo();
     else if (nav.tab === 'partidos') vistaPartidos();
     else if (nav.tab === 'tabla') vistaTablas();
     else if (nav.tab === 'equipos') vistaEquipos();
@@ -1163,6 +1257,8 @@
     h += tarjetaFaseFinal(t);
     if (vivo) h += `<div class="seccion">En juego</div>` + tarjetaPartido(vivo);
     if (prox && !vivo) h += `<div class="seccion">Próximo partido</div>` + tarjetaPartido(prox);
+    const nts = noticiasDe(t);
+    if (nts.length) h += `<div class="seccion">Noticias del torneo</div>` + nts.slice(0, 2).map(n => tarjetaNoticia(n, false)).join('') + `<button class="btn suave ancho" id="verNot" style="margin-bottom:12px">${ICO.noticia} Ver ${nts.length > 2 ? 'las ' + nts.length + ' noticias' : 'y editar noticias'}</button>`;
     if (!liga.length && !t.llave) {
       h += `<div class="tarjeta"><h2>Para empezar</h2><ol class="pasos">
         <li class="${t.equipos.length >= 2 ? 'hecho' : ''}">Agrega ${E.modo === 'equipo' ? 'los equipos (y sus escudos)' : 'los ' + (E.modo === 'pareja' ? 'parejas' : 'jugadores')}</li>
@@ -1189,6 +1285,8 @@
     $$('[data-tor]').forEach(b => { b.onclick = () => { if (b.dataset.tor === db.actual) return; db.actual = b.dataset.tor; guardar(); programarRecoger(500); programarSinc(500); render(); }; });
     $('#torNuevo').onclick = () => abrir({ tipo: 'nuevo' });
     $('#hNuevo').onclick = () => abrir({ tipo: 'nuevo' });
+    if ($('#verNot')) $('#verNot').onclick = () => abrir({ tipo: 'noticias' });
+    $$('[data-not]').forEach(b => { b.onclick = () => abrir({ tipo: 'noticias' }); });
     enlazarFaseFinal();
   }
 
@@ -2005,6 +2103,10 @@
     const t = torneo(), p = partido(id);
     if (!p) { nav.pila.pop(); render(); return; }
     const titulo = V.nombreFase(p);
+    vistaPartidoDe(t, p, titulo);
+    if (!LINK && !$acc.querySelector('[data-trans]')) $acc.insertAdjacentHTML('afterbegin', `<button class="icono${p.transmision ? ' activo-vivo' : ''}" data-trans="${esc(p.id)}" aria-label="Transmisión en vivo del partido">${ICO.vivo}</button>`);
+  }
+  function vistaPartidoDe(t, p, titulo) {
     const lk = !LINK && p.estado !== 'finalizado' && linkDePartido(t, p.id);
     if (lk) { cabecera(titulo, 'Lo registra el árbitro'); return vistaPartidoLink(t, p, lk); }
     if (p.estado === 'pendiente') { cabecera(titulo, nombreEq(p.local) + ' vs ' + nombreEq(p.visita)); return prePartido(t, p); }
@@ -3056,6 +3158,10 @@
         <p class="nota" style="margin:0 0 10px">Publica el torneo para que jugadores, profesores y familias lo sigan desde su celular con un código: partidos jugada a jugada, calendario, tablas y equipos. Necesita internet en este celular mientras registras los partidos.</p>
         <button class="btn naranja ancho" id="monOn">Publicar este torneo</button>`}
       </div>
+      <div class="tarjeta"><h2>Transmisión en vivo</h2>
+        ${t.transmision ? `<div class="fila-admin"><span class="avatar ini" style="background:${Envivo.PLATAFORMAS[t.transmision.plataforma] ? Envivo.PLATAFORMAS[t.transmision.plataforma].color : 'var(--campo)'}">${ICO.vivo}</span><div class="fa-txt"><b>${esc(Envivo.nombre(t.transmision.plataforma))}</b><span>${esc(t.transmision.url)}</span></div></div>` : ''}
+        <p class="nota" style="margin:6px 0 10px">Pega el link de la transmisión del torneo (YouTube, Facebook, TikTok o Instagram) y se verá en el monitor. Cada partido también puede tener la suya: ábrelo y toca ${ICO.vivo.replace('<svg', '<svg style="width:16px;height:16px;vertical-align:-3px"')}.</p>
+        <button class="btn ${t.transmision ? 'suave' : 'naranja'} ancho" id="trTorneo">${ICO.vivo} ${t.transmision ? 'Cambiar o quitar el link' : 'Agregar transmisión'}</button></div>
       ${t.monitor && t.monitor.admin ? `<div class="tarjeta ${t.monitor.revocado ? 'borde-edit' : ''}"><h2>Administrado desde aquí</h2>
         <p class="nota" style="margin:0 0 10px">Abriste este torneo con tu código personal ${esc(t.monitor.claveVista || '')}. Ves y editas el mismo contenido que el organizador; los cambios se sincronizan solos cada pocos segundos.</p>
         ${t.monitor.revocado ? '<p class="nota" style="color:var(--rojo)"><b>El organizador te quitó el acceso o cambió tu código.</b> Pídele uno nuevo para seguir editando.</p><button class="btn naranja ancho" id="admReabrir" style="margin-bottom:8px">Escribir el código nuevo</button>' : `<div class="sub-t">Administradores</div><div id="listaAdmins">${htmlAdmins(t)}</div>`}
@@ -3127,6 +3233,7 @@
     $('#nuevoT').onclick = () => abrir({ tipo: 'nuevo' });
     $$('[data-t]').forEach(b => { b.onclick = () => { db.actual = b.dataset.t; guardar(); programarSinc(500); ir('inicio'); }; });
     $('#abrirAdm').onclick = () => hojaAbrirAdmin('');
+    $('#trTorneo').onclick = () => hojaTransmision(null);
     if ($('#admNuevo')) $('#admNuevo').onclick = async () => { if (await asegurarMonitor(t, 'agregar administradores')) hojaNuevoAdmin(t); };
     enlazarAdmins(t);
     if (t.monitor && t.monitor.activo && !t.monitor.revocado && (!t.monitor.equipoAdminHora || Date.now() - t.monitor.equipoAdminHora > 15000)) cargarAdmins(t);
