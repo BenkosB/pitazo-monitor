@@ -6,7 +6,7 @@
   const T = window.Torneo, ES = window.Escudos, Nube = window.Nube, V = window.Vistas, DP = window.Deportes, TJ = window.Tarjeta, Envivo = window.Envivo, QR = window.qrcode;
   const Cap = window.Capacitor;
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
-  const VERSION = '2.7.0';
+  const VERSION = '2.8.0';
   const AppP = nativo && Cap.Plugins ? Cap.Plugins.App : null;
   const Share = nativo && Cap.Plugins ? Cap.Plugins.Share : null;
   const FS = nativo && Cap.Plugins ? Cap.Plugins.Filesystem : null;
@@ -377,6 +377,8 @@
         <input class="entrada codigo-in" id="cod" maxlength="7" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="QMB-482" aria-label="Código del torneo">
         <button class="btn naranja ancho" id="ver" style="margin-top:12px">Ver torneo</button>
       </div>
+      <div class="tarjeta"><b>¿Eres delegado de un equipo?</b><p class="nota" style="margin:2px 0 8px">Pega el link que te envió el organizador para ver tu equipo y pedir cambios de nómina.</p>
+        <div class="fila-btns"><input class="entrada" id="lnkDlg" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Link o código del delegado" style="flex:1;min-width:0"><button class="btn suave" id="irDlg">Entrar</button></div></div>
       <button class="tarjeta acceso-not" id="verNoticias"><span class="ico-not">${ICO.noticia}</span><div><b>Noticias deportivas</b><span>Locales, regionales, nacionales y mundiales</span></div>${ICO.chev}</button>
       ${l.length ? `<div class="seccion">Torneos que sigues</div><div class="lista-eq">${l.map(x => `<button class="eq-fila" data-cod="${esc(x.c)}"><div class="nom"><b>${esc(x.n || x.c)}</b><span>${esc(x.c)}</span></div>${ICO.chev}</button>`).join('')}</div>` : ''}`;
     const inp = $('#cod');
@@ -389,6 +391,12 @@
     $('#ver').onclick = () => seguir(inp.value);
     $$('[data-cod]').forEach(b => { b.onclick = () => seguir(b.dataset.cod); });
     $('#verNoticias').onclick = () => abrir({ tipo: 'noticias' });
+    $('#irDlg').onclick = () => {
+      const v = $('#lnkDlg').value.trim();
+      const tk = (v.indexOf('#') >= 0 ? v.slice(v.lastIndexOf('#') + 1) : v).replace(/[^A-Za-z0-9]/g, '');
+      if (tk.length < 16 || tk.length > 64) { toast('Pega el link completo que te envió el organizador.'); return; }
+      location.href = 'inscribir.html#' + tk;
+    };
   }
 
   // ---------- Inicio ----------

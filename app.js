@@ -125,7 +125,7 @@
 
   // ---------- Monitor en vivo (publicación en el servidor) ----------
   const MONITOR_URL = 'https://benkosb.github.io/pitazo-monitor/';
-  const VERSION = '2.7.0';
+  const VERSION = '2.8.0';
   const Nube = window.Nube;
   let tPub = null, pubEnCurso = false, pubPendiente = false;
   const estadoPub = { ok: null, txt: '', hora: 0 };
@@ -829,6 +829,42 @@
     render();
   }
 
+  // ---------- Delegados de equipo ----------
+  // Cada equipo puede tener un link de delegado y uno de suplente (opcional). Con él ven su equipo
+  // (nómina, tarjetas, suspensiones y partidos) y proponen cambios que el organizador aprueba.
+  const linkDelegado = (t, eid, rol) => linksActivos(t).find(l => l.tipo === 'delegado' && l.equipo === eid && l.nombre === rol) || null;
+  function textoLinkDelegado(t, e, l) {
+    return `${l.nombre === 'Suplente' ? 'Link del delegado suplente' : 'Link del delegado'} de «${e.nombre}» en el torneo «${t.nombre}».\n\nCon él ves la nómina, las tarjetas, las suspensiones y los partidos de tu equipo, y puedes pedir cambios de jugadores (el organizador los aprueba).\n\n${urlInscribir(l.token)}\n\nEs personal: no lo compartas fuera del cuerpo técnico.`;
+  }
+  function tarjetaDelegados(t, e) {
+    const viejo = linkDeEquipo(t, e.id);
+    const fila = (rol, sub) => {
+      const l = linkDelegado(t, e.id, rol);
+      return `<div class="fila-admin"><span class="avatar ini">${rol === 'Delegado' ? 'D' : 'S'}</span><div class="fa-txt"><b>${rol === 'Delegado' ? 'Delegado' : 'Suplente (opcional)'}</b><span>${l ? 'Link activo · vence ' + esc(venceTxt(l)) : esc(sub)}</span></div>
+        ${l ? `<button class="mini" data-dlg="${rol}" aria-label="Compartir link">${ICO.compartir}</button><button class="mini" data-dlgq="${esc(l.token)}" aria-label="Anular link">${ICO.borrar}</button>` : `<button class="btn suave" data-dlg="${rol}">Crear link</button>`}</div>`;
+    };
+    return `<div class="tarjeta"><h2>Delegados</h2>
+      <p class="nota" style="margin:0 0 6px">El delegado ve su equipo y pide cambios de nómina desde un link, sin instalar nada. Tú apruebas cada cambio.</p>
+      ${fila('Delegado', 'Capitán, técnico o acudiente responsable')}${fila('Suplente', 'Un segundo responsable del equipo')}
+      ${viejo ? `<p class="nota" style="margin:8px 0 0">También hay un link de inscripción anterior activo (vence ${esc(venceTxt(viejo))}). <button class="btn-link" data-dlgq="${esc(viejo.token)}">Anularlo</button></p>` : ''}</div>`;
+  }
+  async function hojaDelegado(e, rol) {
+    const t = torneo();
+    let l = linkDelegado(t, e.id, rol);
+    if (!l) {
+      if (!(await asegurarMonitor(t, 'crear el link del delegado'))) return;
+      try {
+        await publicarAntes(t);
+        const r = await Nube.linkCrear(t.monitor.codigo, t.monitor.secreto, 'delegado', [], e.id, 4380, rol);
+        l = { token: r.token, tipo: 'delegado', partidos: [], equipo: e.id, nombre: rol, expira: r.expira };
+        t.links = linksActivos(t).filter(x => !(x.tipo === 'delegado' && x.equipo === e.id && x.nombre === rol)).concat([l]);
+        guardar(true, true); programarRecoger(10000);
+      } catch (err) { toast('No se pudo crear el link: ' + err.message, 6000); return; }
+    }
+    compartirTexto('Link del delegado de ' + e.nombre, textoLinkDelegado(t, e, l));
+    render();
+  }
+
   // ---------- Recoger lo que mandan árbitros y delegados ----------
   let tRecoger = null, recogiendo = false;
   function programarRecoger(ms) {
@@ -880,7 +916,7 @@
       if (!e || (e.inscripcionVersion || 0) >= ins.version || !Array.isArray(ins.jugadores)) continue;
       t.inscripciones = t.inscripciones || {};
       t.inscripciones[e.id] = ins; hubo = true;
-      avisos.push('Llegó la inscripción de ' + e.nombre);
+      avisos.push((ins.rol ? 'Solicitud del delegado de ' : 'Llegó la inscripción de ') + e.nombre);
     }
     const lk = (r.links || []).map(l => ({ token: l.token, tipo: l.tipo, partidos: l.partidos || [], equipo: l.equipo, nombre: l.nombre || '', expira: l.expira }));
     if (JSON.stringify(lk) !== JSON.stringify(linksActivos(t))) { t.links = lk; hubo = true; }
@@ -890,6 +926,8 @@
 
   // ---------- Inscripción recibida ----------
   const idValido = (s) => typeof s === 'string' && /^[A-Za-z0-9_-]{4,40}$/.test(s);
+  const normNombre = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const cierreVencido = (t) => !!(t.config.cierreInscripcion && new Date(t.config.cierreInscripcion + 'T23:59:59') < new Date());
   function hojaInscripcion(e) {
     const t = torneo();
     const ins = t.inscripciones && t.inscripciones[e.id];
@@ -905,28 +943,68 @@
     const ids = new Set(llegan.map(j => j.id));
     const usados = new Set(); t.partidos.forEach(p => p.eventos.forEach(x => { if (x.jugador) usados.add(x.jugador); if (x.asistencia) usados.add(x.asistencia); }));
     const faltan = e.jugadores.filter(j => !ids.has(j.id));
-    const li = (j, extra) => `<div class="fila-ins">${j.foto ? `<img src="${esc(j.foto)}" alt="">` : '<i></i>'}<b>${j.numero != null ? esc(j.numero) + ' · ' : ''}${esc(j.nombre)}${j.arquero ? ' (A)' : ''}</b>${extra || ''}</div>`;
-    abrirHoja(`<h3>Inscripción de ${esc(e.nombre)}</h3>
-      <p class="nota" style="margin:0 0 8px">${ins.delegado ? 'Enviada por ' + esc(ins.delegado) + ' · ' : ''}${new Date(ins.actualizado).toLocaleString('es-CO')}</p>
-      ${fotoSinPermiso ? '<p class="nota" style="margin:0 0 8px"><b>Ojo:</b> trae fotos sin la casilla de autorización del acudiente (formulario anterior). Pide la autorización antes de mostrarlas en el monitor.</p>' : ''}
-      ${nuevos.length ? `<div class="paso-t">Jugadores nuevos (${nuevos.length})</div>${nuevos.map(j => li(j)).join('')}` : ''}
-      ${cambian.length ? `<div class="paso-t">Datos que cambian (${cambian.length})</div>${cambian.map(j => li(j, j.foto ? '<span class="etq">foto</span>' : '')).join('')}` : ''}
-      ${faltan.length ? `<div class="paso-t">No vienen en la inscripción</div>${faltan.map(j => `<label class="chk"><input type="checkbox" data-quitar="${esc(j.id)}" ${usados.has(j.id) ? 'disabled' : ''}><span><b>${esc(j.nombre)}</b><small>${usados.has(j.id) ? 'Tiene jugadas registradas: se queda' : 'Marcar para quitarlo del equipo'}</small></span></label>`).join('')}` : ''}
-      ${!nuevos.length && !cambian.length && !faltan.length ? '<p>No hay cambios frente a la plantilla actual.</p>' : ''}
-      <div class="fila-btns"><button class="btn claro" data-desc>Descartar</button><button class="btn verde" data-si>Aplicar</button></div>`, (pn) => {
+    // Revisiones automáticas
+    const cerrado = cierreVencido(t);
+    const otros = new Map();
+    for (const o of t.equipos) if (o.id !== e.id) for (const j of o.jugadores || []) otros.set(normNombre(j.nombre), o.nombre);
+    const numeros = {}; llegan.forEach(j => { if (j.numero != null) numeros[j.numero] = (numeros[j.numero] || 0) + 1; });
+    const max = t.config.maxJugadores || 99;
+    const avisosDe = (j, esNuevo) => {
+      const r = [];
+      if (esNuevo && cerrado) r.push('después del cierre');
+      if (j.numero != null && numeros[j.numero] > 1) r.push('número ' + j.numero + ' repetido');
+      const o = otros.get(normNombre(j.nombre)); if (o) r.push('ya está en ' + o);
+      if (j.foto && !j.autoriza) r.push('foto sin autorización');
+      return r;
+    };
+    const quedan = e.jugadores.length + nuevos.length;
+    const rol = ins.rol ? (ins.rol === 'Suplente' ? 'delegado suplente' : 'delegado') : 'delegado';
+    const wa = ins.celular && ins.celular.replace(/\D/g, '').length >= 7 ? 'https://wa.me/' + (ins.celular.replace(/\D/g, '').length === 10 ? '57' : '') + ins.celular.replace(/\D/g, '') : null;
+    const antes = (j) => { const a = actuales.get(j.id); const d = []; if (a.nombre !== j.nombre) d.push(esc(a.nombre) + ' → ' + esc(j.nombre)); if (a.numero !== j.numero) d.push('#' + (a.numero == null ? '–' : esc(a.numero)) + ' → #' + (j.numero == null ? '–' : esc(j.numero))); if (!!a.arquero !== j.arquero) d.push(j.arquero ? 'pasa a arquero' : 'deja de ser arquero'); if (j.foto) d.push('foto nueva'); return d.join(' · '); };
+    const item = (j, clave, sub, marcado) => {
+      const av = avisosDe(j, clave === 'n');
+      return `<label class="chk"><input type="checkbox" data-sel="${clave}:${esc(j.id)}" ${marcado && !av.length ? 'checked' : ''}>${j.foto ? `<img class="mini-foto" src="${esc(j.foto)}" alt="">` : ''}<span><b>${j.numero != null ? esc(j.numero) + ' · ' : ''}${esc(j.nombre)}${j.arquero ? ' (A)' : ''}</b><small>${sub}${av.length ? ` <span class="aviso-ins">⚠ ${esc(av.join(' · '))}</span>` : ''}</small></span></label>`;
+    };
+    abrirHoja(`<h3>Solicitud del ${rol} de ${esc(e.nombre)}</h3>
+      <p class="nota" style="margin:0 0 8px">${ins.delegado ? 'Enviada por <b>' + esc(ins.delegado) + '</b>' + (wa ? ` · <a href="${esc(wa)}" rel="noopener noreferrer" target="_blank">${esc(ins.celular)}</a>` : '') + ' · ' : ''}${new Date(ins.actualizado).toLocaleString('es-CO')}</p>
+      ${fotoSinPermiso ? '<p class="nota" style="margin:0 0 8px"><b>Ojo:</b> trae fotos sin la casilla de autorización del acudiente. Pide la autorización antes de mostrarlas en el monitor.</p>' : ''}
+      ${quedan > max ? `<p class="nota aviso-ins" style="margin:0 0 8px">⚠ Con todos los jugadores nuevos quedarían ${quedan} y el torneo admite ${max}.</p>` : ''}
+      ${cerrado && nuevos.length ? `<p class="nota aviso-ins" style="margin:0 0 8px">⚠ Las inscripciones cerraron el ${esc(new Date(t.config.cierreInscripcion + 'T12:00:00').toLocaleDateString('es-CO'))}: los jugadores nuevos quedan sin marcar.</p>` : ''}
+      ${nuevos.length ? `<div class="paso-t">Jugadores nuevos (${nuevos.length})</div>${nuevos.map(j => item(j, 'n', 'Agregar al equipo', true)).join('')}` : ''}
+      ${cambian.length ? `<div class="paso-t">Correcciones (${cambian.length})</div>${cambian.map(j => item(j, 'c', antes(j), true)).join('')}` : ''}
+      ${faltan.length ? `<div class="paso-t">Pide retirar (${faltan.length})</div>${faltan.map(j => `<label class="chk"><input type="checkbox" data-sel="q:${esc(j.id)}" ${usados.has(j.id) ? 'disabled' : 'checked'}><span><b>${esc(j.nombre)}</b><small>${usados.has(j.id) ? 'Tiene jugadas registradas: se queda en el historial' : 'Quitar del equipo'}</small></span></label>`).join('')}` : ''}
+      ${!nuevos.length && !cambian.length && !faltan.length ? '<p>No hay cambios frente a la nómina actual.</p>' : ''}
+      <label class="campo" style="margin-top:8px">Mensaje para el delegado (opcional)<input id="insMsg" maxlength="300" placeholder="Ej.: falta la foto de Juan"></label>
+      <div class="fila-btns"><button class="btn claro" data-desc>Rechazar</button><button class="btn verde" data-si>Aplicar marcados</button></div>`, (pn) => {
       const cerrarIns = () => { e.inscripcionVersion = ins.version; delete t.inscripciones[e.id]; };
-      pn.querySelector('[data-desc]').onclick = () => { cerrarIns(); guardar(true, true); cerrarHoja(); render(); toast('Inscripción descartada.'); };
+      const responder = (estado, detalle) => {
+        if (!Nube || !t.monitor || !t.monitor.activo) return;
+        Nube.inscripcionResolver(t.monitor.codigo, t.monitor.secreto, e.id, estado, detalle).catch(() => { /* el delegado no verá la respuesta, pero el cambio sí queda */ });
+      };
+      pn.querySelector('[data-desc]').onclick = () => {
+        const msg = $('#insMsg', pn).value.trim();
+        responder('rechazada', msg || 'El organizador no aplicó los cambios.');
+        cerrarIns(); guardar(true, true); cerrarHoja(); render(); toast('Solicitud rechazada.');
+      };
       pn.querySelector('[data-si]').onclick = () => {
-        const quitar = new Set($$('[data-quitar]', pn).filter(c => c.checked).map(c => c.dataset.quitar));
-        for (const j of llegan) {
-          const a = actuales.get(j.id);
-          if (a) { a.nombre = j.nombre; a.numero = j.numero; a.arquero = j.arquero; if (j.foto) a.foto = j.foto; }
-          else { const n = { id: j.id, numero: j.numero, nombre: j.nombre, arquero: j.arquero }; if (j.foto) n.foto = j.foto; e.jugadores.push(n); }
+        const sel = new Set($$('[data-sel]', pn).filter(c => c.checked).map(c => c.dataset.sel));
+        const hechos = [], omitidos = [];
+        for (const j of nuevos) {
+          if (sel.has('n:' + j.id)) { const n = { id: j.id, numero: j.numero, nombre: j.nombre, arquero: j.arquero }; if (j.foto) n.foto = j.foto; e.jugadores.push(n); hechos.push('agregado ' + j.nombre); } else omitidos.push(j.nombre + ' (nuevo)');
         }
+        for (const j of cambian) {
+          const a = actuales.get(j.id);
+          if (sel.has('c:' + j.id)) { a.nombre = j.nombre; a.numero = j.numero; a.arquero = j.arquero; if (j.foto) a.foto = j.foto; hechos.push('corregido ' + j.nombre); } else omitidos.push(a.nombre + ' (corrección)');
+        }
+        const quitar = new Set(faltan.filter(j => sel.has('q:' + j.id)).map(j => j.id));
+        for (const j of faltan) { if (quitar.has(j.id)) hechos.push('retirado ' + j.nombre); else omitidos.push(j.nombre + ' (retiro)'); }
         e.jugadores = e.jugadores.filter(j => !quitar.has(j.id));
         e.jugadores.sort((a, b) => (a.numero == null ? 999 : a.numero) - (b.numero == null ? 999 : b.numero));
+        const msg = $('#insMsg', pn).value.trim();
+        const detalle = [hechos.length ? 'Aplicado: ' + hechos.join(', ') + '.' : '', omitidos.length ? 'No aplicado: ' + omitidos.join(', ') + '.' : '', msg].filter(Boolean).join(' ');
+        responder(omitidos.length ? (hechos.length ? 'parcial' : 'rechazada') : 'aplicada', detalle.slice(0, 600));
         cerrarIns(); guardar(true); cerrarHoja(); render();
-        toast('Plantilla de ' + e.nombre + ' actualizada.');
+        toast(omitidos.length ? 'Nómina de ' + e.nombre + ' actualizada en parte.' : 'Nómina de ' + e.nombre + ' actualizada.');
       };
     });
   }
@@ -1254,7 +1332,7 @@
     let h = barraTorneos(t);
     for (const eid of Object.keys(t.inscripciones || {})) {
       const e = equipo(eid); if (!e) continue;
-      h += `<div class="tarjeta borde-edit" style="display:flex;gap:10px;align-items:center">${escudo(eid, 36)}<div style="flex:1"><b>Llegó la inscripción de ${esc(e.nombre)}</b><div class="nota" style="margin:0">${t.inscripciones[eid].jugadores.length} jugadores</div></div><button class="btn naranja" data-ins="${esc(eid)}">Revisar</button></div>`;
+      h += `<div class="tarjeta borde-edit" style="display:flex;gap:10px;align-items:center">${escudo(eid, 36)}<div style="flex:1"><b>${t.inscripciones[eid].rol ? 'Solicitud del delegado' : 'Llegó la inscripción'} de ${esc(e.nombre)}</b><div class="nota" style="margin:0">${t.inscripciones[eid].delegado ? esc(t.inscripciones[eid].delegado) + ' · ' : ''}${t.inscripciones[eid].jugadores.length} jugadores en la lista</div></div><button class="btn naranja" data-ins="${esc(eid)}">Revisar</button></div>`;
     }
     if (camp) {
       h += `<div class="campeon">${escudo(camp, 90)}<div class="etq na" style="margin-top:10px">Campeón</div><h2>${esc(nombreEq(camp))}</h2></div>`;
@@ -1707,9 +1785,10 @@
       </div>
       ${ind ? `<div class="tarjeta" style="display:flex;gap:12px;align-items:center"><div class="foto-grande" style="width:64px;height:84px">${e.jugadores[0].foto ? `<img src="${esc(e.jugadores[0].foto)}" alt="">` : ICO.foto}</div><div style="flex:1"><b>Foto y tarjeta</b><p class="nota" style="margin:2px 0 8px">La foto sale en su tarjeta de jugador.</p><button class="btn suave" id="indFoto">${ICO.camara} Foto y tarjeta</button></div></div>
         <button class="btn rojo ancho" id="delEq" style="margin-top:6px">${ICO.borrar} Eliminar jugador</button>` : `
-      ${t.inscripciones && t.inscripciones[e.id] ? `<div class="tarjeta borde-edit" style="display:flex;gap:10px;align-items:center"><b style="flex:1">Llegó la inscripción del delegado</b><button class="btn naranja" id="verIns">Revisar</button></div>` : ''}
+      ${t.inscripciones && t.inscripciones[e.id] ? `<div class="tarjeta borde-edit" style="display:flex;gap:10px;align-items:center"><b style="flex:1">Llegó una solicitud del delegado</b><button class="btn naranja" id="verIns">Revisar</button></div>` : ''}
       <div class="seccion">${E.modo === 'pareja' ? 'Integrantes' : 'Jugadores'} <span class="cuenta ${n > max ? 'mal' : ''}">${n}/${max}</span></div>
-      <div class="fila-btns" style="margin-bottom:10px"><button class="btn suave" id="linkIns">${ICO.compartir} ${linkDeEquipo(t, e.id) ? 'Reenviar link de inscripción' : 'Link de inscripción'}</button>${n ? `<button class="btn suave" id="verTarj">${ICO.foto} Tarjetas</button>` : ''}</div>
+      ${E.modo === 'equipo' ? tarjetaDelegados(t, e) : `<div class="fila-btns" style="margin-bottom:10px"><button class="btn suave" id="linkIns">${ICO.compartir} ${linkDeEquipo(t, e.id) ? 'Reenviar link de inscripción' : 'Link de inscripción'}</button></div>`}
+      ${n ? `<div class="fila-btns" style="margin-bottom:10px"><button class="btn suave" id="verTarj">${ICO.foto} Tarjetas</button></div>` : ''}
       <div class="tarjeta">
         <div class="fila-btns" style="margin-bottom:10px">
           <button class="btn" id="jDictar">${ICO.mic} Dictar</button>
@@ -1791,7 +1870,14 @@
     $('#nAdd').onclick = agregar;
     $('#nNom').onkeydown = (ev) => { if (ev.key === 'Enter') agregar(); };
     $('#jPegar').onclick = () => hojaTexto(e);
-    $('#linkIns').onclick = () => hojaLinkInscripcion(e);
+    if ($('#linkIns')) $('#linkIns').onclick = () => hojaLinkInscripcion(e);
+    $$('[data-dlg]').forEach(b => { b.onclick = () => hojaDelegado(e, b.dataset.dlg); });
+    $$('[data-dlgq]').forEach(b => {
+      b.onclick = async () => {
+        const l = linksActivos(t).find(x => x.token === b.dataset.dlgq);
+        if (l && await confirmar('Ese link dejará de funcionar. Puedes crear otro cuando quieras.', 'Anular link', true) && await quitarLink(t, l)) { render(); toast('Link anulado.'); }
+      };
+    });
     if ($('#verIns')) $('#verIns').onclick = () => hojaInscripcion(e);
     if ($('#verTarj')) $('#verTarj').onclick = () => abrir({ tipo: 'tarjetas', id: e.id });
     $('#jDictar').onclick = () => hojaDictado(e);
@@ -3150,6 +3236,7 @@
         ${c.marcaSets === 'juegos' ? `<label class="interruptor">Punto de oro en 40-40 (si no, ventaja)<input type="checkbox" id="cOro" ${c.puntoOro !== false ? 'checked' : ''}></label>
           <label class="interruptor">Tercer set como súper tie-break a 10<input type="checkbox" id="cStb" ${c.superTiebreak ? 'checked' : ''}></label>` : ''}
         ${f === 'goles' ? `<div class="dos">${num('cAma', 'Amarillas = 1 fecha (0 = no)', c.amarillasSuspension, 0, 10)}${num('cRoj', 'Fechas por roja', c.fechasRoja, 0, 5)}</div>` : ''}
+        ${DP.etiquetas(t).modo === 'equipo' ? `<label class="campo">Cierre de inscripciones (opcional)<input type="date" id="cCierre" value="${esc(c.cierreInscripcion || '')}"></label><p class="nota" style="margin-top:-4px">Después de esa fecha los delegados ya no pueden pedir jugadores nuevos; sí correcciones.</p>` : ''}
         ${DP.deporte(t.deporte).tipico ? '<p class="nota" style="color:var(--naranja)">Las duraciones de este deporte son valores típicos: ajústalas al reglamento de tu torneo.</p>' : ''}
       </div>
       <div class="tarjeta"><h2>Leer planillas con Gemini</h2>
@@ -3181,7 +3268,7 @@
         <p class="nota" style="margin:0 0 10px">Cada administrador recibe su propio código para abrir este mismo torneo desde internet o desde Pitazo en otro celular. Todos ven y editan el mismo contenido, y puedes quitarle el acceso a uno sin afectar a los demás.</p>
         ${t.monitor && t.monitor.activo ? `<div id="listaAdmins">${htmlAdmins(t)}</div>` : ''}
         <button class="btn naranja ancho" id="admNuevo" style="margin-top:10px">${ICO.mas} Agregar administrador</button></div>`}
-      ${linksActivos(t).length ? `<div class="tarjeta"><h2>Links activos</h2>${linksActivos(t).map(l => `<div class="fila-link"><div style="flex:1"><b>${l.tipo === 'arbitro' ? 'Árbitro' + (l.nombre ? ': ' + esc(l.nombre) : '') : 'Inscripción: ' + esc(nombreEq(l.equipo))}</b><div class="nota" style="margin:0">${l.tipo === 'arbitro' ? (l.partidos || []).length + ' partido' + ((l.partidos || []).length === 1 ? '' : 's') + ' · ' : ''}vence ${esc(venceTxt(l))}</div></div><button class="mini" data-lks="${esc(l.token)}" aria-label="Compartir">${ICO.compartir}</button><button class="mini" data-lkq="${esc(l.token)}" aria-label="Desactivar">${ICO.borrar}</button></div>`).join('')}</div>` : ''}
+      ${linksActivos(t).length ? `<div class="tarjeta"><h2>Links activos</h2>${linksActivos(t).map(l => `<div class="fila-link"><div style="flex:1"><b>${l.tipo === 'arbitro' ? 'Árbitro' + (l.nombre ? ': ' + esc(l.nombre) : '') : l.tipo === 'delegado' ? esc(l.nombre) + ': ' + esc(nombreEq(l.equipo)) : 'Inscripción: ' + esc(nombreEq(l.equipo))}</b><div class="nota" style="margin:0">${l.tipo === 'arbitro' ? (l.partidos || []).length + ' partido' + ((l.partidos || []).length === 1 ? '' : 's') + ' · ' : ''}vence ${esc(venceTxt(l))}</div></div><button class="mini" data-lks="${esc(l.token)}" aria-label="Compartir">${ICO.compartir}</button><button class="mini" data-lkq="${esc(l.token)}" aria-label="Desactivar">${ICO.borrar}</button></div>`).join('')}</div>` : ''}
       <div class="tarjeta"><h2>Respaldo</h2>
         <p class="nota" style="margin:0 0 10px">Guarda una copia del torneo (por WhatsApp, Drive o correo) para no perderlo si cambias de celular.</p>
         <div class="fila-btns"><button class="btn" id="exp">Exportar</button><button class="btn suave" id="imp">Importar</button></div>
@@ -3202,6 +3289,7 @@
       if ($('#cGru')) c.grupos = entero('cGru', 2, 8, 2);
       if ($('#cPas')) { const v = entero('cPas', 1, 4, 2); c.pasanPorGrupo = v === 3 ? 2 : v; }
       if ($('#cAma')) c.amarillasSuspension = entero('cAma', 0, 10, 3);
+      if ($('#cCierre')) { const v = $('#cCierre').value; if (/^\d{4}-\d{2}-\d{2}$/.test(v)) c.cierreInscripcion = v; else delete c.cierreInscripcion; }
       if ($('#cRoj')) c.fechasRoja = entero('cRoj', 0, 5, 1);
       if ($('#cPg')) c.puntos.g = entero('cPg', 1, 5, c.puntos.g);
       if ($('#cPe')) c.puntos.e = entero('cPe', 0, 3, c.puntos.e);
@@ -3241,7 +3329,7 @@
       toast('El torneo ya no se publica.');
     };
     $('#imp').onclick = () => $('#respaldo').click();
-    $$('[data-lks]').forEach(b => { b.onclick = () => { const l = linksActivos(t).find(x => x.token === b.dataset.lks); if (!l) return; if (l.tipo === 'arbitro') compartirTexto('Link del árbitro', textoLinkArbitro(t, l)); else { const e = equipo(l.equipo); if (e) hojaLinkInscripcion(e); } }; });
+    $$('[data-lks]').forEach(b => { b.onclick = () => { const l = linksActivos(t).find(x => x.token === b.dataset.lks); if (!l) return; if (l.tipo === 'arbitro') compartirTexto('Link del árbitro', textoLinkArbitro(t, l)); else { const e = equipo(l.equipo); if (e) { if (l.tipo === 'delegado') compartirTexto('Link del delegado de ' + e.nombre, textoLinkDelegado(t, e, l)); else hojaLinkInscripcion(e); } } }; });
     $$('[data-lkq]').forEach(b => { b.onclick = async () => { const l = linksActivos(t).find(x => x.token === b.dataset.lkq); if (!l) return; if (await confirmar('El link dejará de funcionar.', 'Desactivar', true) && await quitarLink(t, l)) { render(); toast('Link desactivado.'); } }; });
     $('#nuevoT').onclick = () => abrir({ tipo: 'nuevo' });
     $$('[data-t]').forEach(b => { b.onclick = () => { db.actual = b.dataset.t; guardar(); programarSinc(500); ir('inicio'); }; });
