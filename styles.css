@@ -414,3 +414,28 @@ textarea { width: 100%; box-sizing: border-box; background: var(--campo); color:
 .chips-j .tj.am { background: #ffd400; }
 .chips-j .tj.ro { background: #ff3d52; }
 .chips-j .susp-d { color: #ff6b7d; }
+
+/* 2.9: convocatoria, planilla e imagen de la jornada */
+.conv-eq { margin-bottom: 12px; }
+.conv-cab { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.conv-cab b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conv-lista { display: flex; flex-wrap: wrap; gap: 6px; }
+.conv-j { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 6px 12px; border-radius: 22px; border: 1.5px solid var(--linea, #ccc); background: transparent; color: inherit; font: inherit; font-size: 15px; opacity: .55; text-decoration: line-through; }
+.conv-j b { font-variant-numeric: tabular-nums; }
+.conv-j.on { opacity: 1; text-decoration: none; border-color: var(--verde, #2a8a3a); background: color-mix(in srgb, var(--verde, #2a8a3a) 14%, transparent); }
+.jbtn.ausente { display: none; }
+.con-ausentes .jbtn.ausente { display: flex; opacity: .6; }
+.ver-ausentes { display: block; margin: 8px auto 0; }
+details.tarjeta > summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+details.tarjeta[open] > summary { margin-bottom: 8px; }
+.ij-prev { display: flex; flex-direction: column; align-items: center; margin: 6px 0 10px; }
+.ij-prev img { width: min(100%, 300px); border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+.logos-p { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.logo-p { position: relative; width: 72px; height: 72px; border-radius: 10px; border: 1.5px dashed var(--linea, #bbb); display: flex; align-items: center; justify-content: center; background: #fff; overflow: hidden; }
+.logo-p img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.logo-p .mini { position: absolute; top: 2px; right: 2px; width: 26px; height: 26px; border-radius: 13px; border: 0; background: rgba(0,0,0,.6); color: #fff; display: flex; align-items: center; justify-content: center; padding: 4px; }
+.logo-p.mas { color: var(--texto, #333); }
+.logo-p svg { width: 24px; height: 24px; }
+.colores-p { display: flex; gap: 10px; margin-bottom: 10px; }
+.color-p { width: 44px; height: 44px; border-radius: 22px; border: 3px solid transparent; }
+.color-p.on { border-color: var(--texto, #111); box-shadow: 0 0 0 2px #fff inset; }

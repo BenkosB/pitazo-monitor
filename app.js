@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const T = window.Torneo, ES = window.Escudos, PL = window.Planilla, V = window.Vistas, DP = window.Deportes, Tarjeta = window.Tarjeta, Envivo = window.Envivo, Cronica = window.Cronica;
+  const T = window.Torneo, ES = window.Escudos, PL = window.Planilla, V = window.Vistas, DP = window.Deportes, Tarjeta = window.Tarjeta, Envivo = window.Envivo, Cronica = window.Cronica, Medios = window.Medios;
   const Cap = window.Capacitor;
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const plug = (n) => (nativo && Cap.Plugins ? Cap.Plugins[n] : null);
@@ -125,7 +125,7 @@
 
   // ---------- Monitor en vivo (publicación en el servidor) ----------
   const MONITOR_URL = 'https://benkosb.github.io/pitazo-monitor/';
-  const VERSION = '2.8.0';
+  const VERSION = '2.9.0';
   const Nube = window.Nube;
   let tPub = null, pubEnCurso = false, pubPendiente = false;
   const estadoPub = { ok: null, txt: '', hora: 0 };
@@ -139,7 +139,7 @@
   // Copia del torneo para publicar: sin el secreto y con las fotos de escudo aparte.
   function paqueteMonitor(t) {
     const datos = JSON.parse(JSON.stringify(t));
-    delete datos.monitor; delete datos.links; delete datos.inscripciones;
+    delete datos.monitor; delete datos.links; delete datos.inscripciones; delete datos.medios;
     const escudos = {};
     for (const e of datos.equipos) {
       if (e.escudo && e.escudo.tipo === 'img') { escudos[e.id] = e.escudo.src; e.escudo = { tipo: 'img', ref: true }; }
@@ -369,7 +369,7 @@
     t.partidos = ps;
     // Lo demás (nombre, deporte, reglas, llave, rondas libres…)
     for (const k of Object.keys(datos)) {
-      if (['equipos', 'partidos', 'publicado', 'firmaEscudos', 'id', 'monitor', 'links', 'inscripciones'].indexOf(k) >= 0) continue;
+      if (['equipos', 'partidos', 'publicado', 'firmaEscudos', 'id', 'monitor', 'links', 'inscripciones', 'medios'].indexOf(k) >= 0) continue;
       if (enviado && Sinc.firma(pqAhora[k]) !== Sinc.firma(enviado[k])) continue;
       if (Sinc.firma(t[k]) !== Sinc.firma(datos[k])) { t[k] = JSON.parse(JSON.stringify(datos[k])); hubo = true; }
     }
@@ -827,6 +827,205 @@
     }
     compartirTexto('Inscripción de ' + e.nombre, `Inscripción de «${e.nombre}» en el torneo «${t.nombre}».\nEntra al link, escribe los jugadores (nombre, número y foto si quieres) y toca Enviar. Vence ${venceTxt(l)}.\n\n${urlInscribir(l.token)}`);
     render();
+  }
+
+  // ---------- Convocatoria, árbitros y planilla oficial ----------
+  // Partido abierto en pantalla (para filtrar jugadores a los que llegaron).
+  function tarjetaCuerpo(e) {
+    const cu = e.cuerpo || {};
+    return `<details class="tarjeta"><summary><b>Cuerpo técnico y uniforme</b> <span class="nota">(sale en la planilla)</span></summary>
+      ${[['dt', 'Director técnico (D.T.)'], ['at', 'Asistente técnico'], ['delegado', 'Delegado'], ['color', 'Color del uniforme']].map(([k, et]) => `<label class="campo">${et}<input data-cu="${k}" maxlength="60" value="${esc(cu[k] || '')}"></label>`).join('')}</details>`;
+  }
+  function partidoEnPantalla() {
+    const a = nav.pila[nav.pila.length - 1];
+    return a && a.tipo === 'partido' ? partido(a.id) : null;
+  }
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-ausentes]');
+    if (!b) return;
+    const g = b.previousElementSibling;
+    if (g) g.classList.add('con-ausentes');
+    b.remove();
+  });
+  const OFICIALES = [['arbitro', 'Árbitro'], ['arbitro2', 'Segundo árbitro'], ['arbitro3', 'Tercer árbitro'], ['crono', 'Cronometrador'], ['coord', 'Coordinador']];
+  function tarjetaConvocatoria(p) {
+    if (fam() === 'ajedrez' || DP.etiquetas(torneo()).modo !== 'equipo') return '';
+    const lado = (eq) => {
+      const e = equipo(eq);
+      if (!e || !e.jugadores.length) return `<p class="nota">${esc(nombreEq(eq))} no tiene jugadores inscritos.</p>`;
+      const conv = p.convocados && Array.isArray(p.convocados[eq]) ? new Set(p.convocados[eq]) : null;
+      const n = conv ? e.jugadores.filter(j => conv.has(j.id)).length : e.jugadores.length;
+      return `<div class="conv-eq"><div class="conv-cab">${escudo(eq, 22)}<b>${esc(nombreEq(eq))}</b><span class="nota" style="margin:0">${n} de ${e.jugadores.length}</span>
+        <button class="btn-link" data-convtodos="${esc(eq)}">${n === e.jugadores.length ? 'Ninguno' : 'Todos'}</button></div>
+        <div class="conv-lista">${e.jugadores.map(j => `<button class="conv-j ${!conv || conv.has(j.id) ? 'on' : ''}" data-conv="${esc(eq)}:${esc(j.id)}"><b>${j.numero == null ? '·' : esc(j.numero)}</b>${esc(j.nombre)}</button>`).join('')}</div></div>`;
+    };
+    return `<div class="tarjeta"><h2>¿Quiénes llegaron?</h2><p class="nota" style="margin:0 0 8px">Desmarca a los que no vinieron: no saldrán al anotar goles y tarjetas ni en la planilla.</p>${lado(p.local)}${lado(p.visita)}</div>`;
+  }
+  function enlazarConvocatoria(p) {
+    const todos = (eq) => (equipo(eq) || { jugadores: [] }).jugadores.map(j => j.id);
+    const lista = (eq) => { p.convocados = p.convocados || {}; if (!Array.isArray(p.convocados[eq])) p.convocados[eq] = todos(eq); return p.convocados[eq]; };
+    $$('[data-conv]').forEach(b => {
+      b.onclick = () => {
+        const [eq, jid] = b.dataset.conv.split(':');
+        const l = lista(eq), i = l.indexOf(jid);
+        if (i >= 0) l.splice(i, 1); else l.push(jid);
+        if (l.length === todos(eq).length) delete p.convocados[eq];
+        guardar(true); render();
+      };
+    });
+    $$('[data-convtodos]').forEach(b => {
+      b.onclick = () => {
+        const eq = b.dataset.convtodos; p.convocados = p.convocados || {};
+        const l = p.convocados[eq];
+        if (!Array.isArray(l)) p.convocados[eq] = []; else delete p.convocados[eq];
+        guardar(true); render();
+      };
+    });
+  }
+  function camposOficiales(p, pre) {
+    const of = p.oficiales || {};
+    return OFICIALES.map(([k, et]) => `<label class="campo">${et}<input data-of="${k}" maxlength="60" value="${esc(of[k] || '')}" id="${pre}${k}"></label>`).join('');
+  }
+  function leerOficiales(p, raiz) {
+    p.oficiales = p.oficiales || {};
+    $$('[data-of]', raiz).forEach(i => { const v = i.value.trim().replace(/\s+/g, ' ').slice(0, 60); if (v) p.oficiales[i.dataset.of] = v; else delete p.oficiales[i.dataset.of]; });
+    if (!Object.keys(p.oficiales).length) delete p.oficiales;
+  }
+  async function compartirArchivo(bytes, nombre, mime, texto) {
+    let b64 = ''; for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    b64 = btoa(b64);
+    try {
+      if (FS && Share) {
+        const w = await FS.writeFile({ path: nombre, data: b64, directory: 'CACHE' });
+        await Share.share({ title: texto, text: texto, files: [w.uri], dialogTitle: 'Compartir ' + nombre });
+      } else if (!(await compartirArchivoWeb(new Blob([bytes], { type: mime }), nombre, mime, texto))) descargar('data:' + mime + ';base64,' + b64, nombre);
+    } catch (e) { if (!/cancel|abort/i.test(String(e && (e.message || e.name)))) toast('No se pudo compartir el archivo.'); }
+  }
+  function hojaPlanilla(p) {
+    const t = torneo();
+    abrirHoja(`<h3>Planilla oficial</h3>
+      <p class="nota" style="margin:0 0 8px">Se arma con los jugadores que llegaron, los goles, las tarjetas con su minuto, las faltas acumulativas y los tiempos muertos. Completa los oficiales del partido si faltan.</p>
+      ${camposOficiales(p, 'po')}
+      <div class="fila-btns"><button class="btn claro" data-no>Cerrar</button><button class="btn naranja" data-si>${ICO.compartir} Generar PDF</button></div>`, (pn) => {
+      pn.querySelector('[data-no]').onclick = () => { leerOficiales(p, pn); guardar(true); cerrarHoja(); };
+      pn.querySelector('[data-si]').onclick = async (ev) => {
+        leerOficiales(p, pn); guardar(true);
+        const b = ev.currentTarget; b.disabled = true; b.textContent = 'Generando…';
+        try {
+          const g = T.ganador(p, t);
+          const r = await Medios.planilla({ t, p, nombreEq, equipo, banner: t.medios && t.medios.banner, ganador: g ? nombreEq(g) : (p.estado === 'finalizado' ? 'Empate' : '') });
+          const pdf = Medios.pdfDeCanvas(r.canvas, r.ancho, r.alto);
+          const nombre = ('planilla-' + nombreEq(p.local) + '-vs-' + nombreEq(p.visita)).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').slice(0, 60) + '.pdf';
+          await compartirArchivo(pdf, nombre, 'application/pdf', 'Planilla ' + nombreEq(p.local) + ' vs ' + nombreEq(p.visita));
+        } catch (e) { toast('No se pudo generar la planilla: ' + e.message, 6000); }
+        b.disabled = false; b.innerHTML = ICO.compartir + ' Generar PDF';
+      };
+    });
+  }
+
+  // ---------- Imagen de la jornada (WhatsApp) ----------
+  function mediosDe(t) {
+    t.medios = t.medios || {};
+    const m = t.medios;
+    if (m.titulo1 == null && m.titulo2 == null) {
+      const pal = t.nombre.trim().split(/\s+/);
+      if (pal.length >= 3) { const k = Math.floor(pal.length / 2); m.titulo1 = pal.slice(0, k).join(' '); m.titulo2 = pal.slice(k).join(' '); } else { m.titulo1 = ''; m.titulo2 = t.nombre; }
+      m.subtitulo = 'Acompáñenos y apoyemos nuestro torneo.';
+      m.frase = '¡Ven, apoya y hagamos fuerza juntos!';
+      m.color = 'verde';
+    }
+    if (!Array.isArray(m.logos)) m.logos = [];
+    return m;
+  }
+  function gruposJornada(t) {
+    const g = [];
+    const liga = t.partidos.filter(p => p.fase === 'liga');
+    const suizo = t.config.formato === 'suizo';
+    for (const j of [...new Set(liga.map(p => p.jornada))].sort((a, b) => a - b)) g.push({ clave: 'liga:' + j, nombre: (suizo ? 'Ronda ' : 'Jornada ') + j, ps: ordenados(t).filter(p => p.fase === 'liga' && p.jornada === j) });
+    for (const f of ['dieciseisavos', 'octavos', 'cuartos', 'semi', 'tercero', 'final']) {
+      const ps = t.partidos.filter(p => p.fase === f);
+      if (ps.length) g.push({ clave: 'fase:' + f, nombre: FASE[f], ps });
+    }
+    return g.filter(x => x.ps.length);
+  }
+  async function hojaImagenJornada(clave) {
+    const t = torneo();
+    const grupos = gruposJornada(t);
+    if (!grupos.length) { toast('Primero genera el calendario.'); return; }
+    let sel = grupos.find(x => x.clave === clave) || grupos.find(x => x.ps.some(p => p.estado !== 'finalizado')) || grupos[grupos.length - 1];
+    let png = null;
+    abrirHoja(`<h3>Imagen de la jornada</h3>
+      <label class="campo">Partidos de<select id="ijSel">${grupos.map(x => `<option value="${esc(x.clave)}" ${x === sel ? 'selected' : ''}>${esc(x.nombre)} (${x.ps.length})</option>`).join('')}</select></label>
+      <div class="ij-prev" id="ijPrev"><p class="nota">Preparando…</p></div>
+      <div class="fila-btns"><button class="btn suave" data-plant>${ICO.lapiz} Plantilla</button><button class="btn naranja" data-si>${ICO.compartir} Compartir</button></div>`, (pn) => {
+      const dibujar = async () => {
+        $('#ijPrev', pn).innerHTML = '<p class="nota">Preparando…</p>';
+        const m = mediosDe(t);
+        const ps = sel.ps.slice(0, 8);
+        try {
+          png = await Medios.imagenJornada({ t, partidos: ps, titulo1: m.titulo1, titulo2: m.titulo2 || t.nombre, subtitulo: m.subtitulo, etiqueta: sel.nombre, frase: m.frase, organiza: m.organiza,
+            logos: m.logos, fondo: m.fondo, color: m.color, nombreEq, equipo, fechaTxt: V.fechaTxt, subEtiqueta: (p) => p.grupo ? 'Grupo ' + p.grupo : '' });
+          $('#ijPrev', pn).innerHTML = `<img src="${png}" alt="Vista previa de la imagen de la jornada">${sel.ps.length > 8 ? '<p class="nota">Salen los primeros 8 partidos.</p>' : ''}`;
+        } catch (e) { $('#ijPrev', pn).innerHTML = '<p class="nota">No se pudo dibujar la imagen.</p>'; }
+      };
+      $('#ijSel', pn).onchange = (ev) => { sel = grupos.find(x => x.clave === ev.target.value) || sel; dibujar(); };
+      pn.querySelector('[data-plant]').onclick = () => hojaPlantilla(() => hojaImagenJornada(sel.clave));
+      pn.querySelector('[data-si]').onclick = () => { if (png) compartirImagen(png, t.nombre + ' ' + sel.nombre, t.nombre + ' · ' + sel.nombre); };
+      dibujar();
+    });
+  }
+  function hojaPlantilla(alVolver) {
+    const t = torneo(), m = mediosDe(t);
+    const logos = m.logos.slice();
+    let fondo = m.fondo || null;
+    const pintarLogos = () => `${logos.map((l, i) => `<span class="logo-p"><img src="${esc(l)}" alt=""><button class="mini" data-qlogo="${i}" aria-label="Quitar logo">${ICO.borrar}</button></span>`).join('')}${logos.length < 6 ? `<button class="logo-p mas" id="plLogo" aria-label="Agregar logo">${ICO.mas}</button>` : ''}`;
+    abrirHoja(`<h3>Plantilla de la imagen</h3>
+      <label class="campo">Título pequeño (arriba)<input id="plT1" maxlength="40" value="${esc(m.titulo1 || '')}"></label>
+      <label class="campo">Título grande<input id="plT2" maxlength="40" value="${esc(m.titulo2 || '')}"></label>
+      <label class="campo">Frase de invitación<input id="plSub" maxlength="90" value="${esc(m.subtitulo || '')}"></label>
+      <label class="campo">Frase final<input id="plFra" maxlength="60" value="${esc(m.frase || '')}"></label>
+      <label class="campo">Organiza<input id="plOrg" maxlength="40" value="${esc(m.organiza || '')}" placeholder="Nombre del organizador"></label>
+      <div class="paso-t">Logos de patrocinadores (hasta 6)</div><div class="logos-p" id="plLogos">${pintarLogos()}</div>
+      <div class="paso-t">Color</div><div class="colores-p">${Object.keys(Medios.COLORES).map(k => `<button class="color-p ${m.color === k ? 'on' : ''}" data-col="${k}" style="background:${Medios.COLORES[k][1]}" aria-label="${k}"></button>`).join('')}</div>
+      <div class="paso-t">Fondo</div><p class="nota" id="plFondoTxt" style="margin:0 0 6px">${fondo ? 'Foto propia.' : 'Fondo de cancha incluido.'}</p>
+      <div class="fila-btns"><button class="btn suave" id="plFondo">${ICO.foto} Foto de fondo</button>${fondo ? '<button class="btn claro" id="plFondoQ">Usar el incluido</button>' : ''}</div>
+      <div class="fila-btns" style="margin-top:12px"><button class="btn claro" data-no>Cancelar</button><button class="btn naranja" data-si>Guardar</button></div>`, (pn) => {
+      let color = m.color || 'verde';
+      const enlazarLogos = () => {
+        $$('[data-qlogo]', pn).forEach(b => { b.onclick = () => { logos.splice(+b.dataset.qlogo, 1); $('#plLogos', pn).innerHTML = pintarLogos(); enlazarLogos(); }; });
+        if ($('#plLogo', pn)) $('#plLogo', pn).onclick = async () => {
+          try { const src = await obtenerImagen('Logo del patrocinador'); if (!src) return; logos.push(await redimensionar(src, 360, false)); $('#plLogos', pn).innerHTML = pintarLogos(); enlazarLogos(); } catch (e) { toast(e.message); }
+        };
+      };
+      enlazarLogos();
+      $$('[data-col]', pn).forEach(b => { b.onclick = () => { color = b.dataset.col; $$('[data-col]', pn).forEach(x => x.classList.toggle('on', x === b)); }; });
+      $('#plFondo', pn).onclick = async () => {
+        try { const src = await obtenerImagen('Foto de fondo'); if (!src) return; fondo = await redimensionarJpeg(src, 1080, 1920); $('#plFondoTxt', pn).textContent = 'Foto propia (lista para guardar).'; } catch (e) { toast(e.message); }
+      };
+      if ($('#plFondoQ', pn)) $('#plFondoQ', pn).onclick = () => { fondo = null; $('#plFondoTxt', pn).textContent = 'Fondo de cancha incluido.'; };
+      pn.querySelector('[data-no]').onclick = () => { cerrarHoja(); if (alVolver) alVolver(); };
+      pn.querySelector('[data-si]').onclick = () => {
+        const v = (id) => $(id, pn).value.trim();
+        Object.assign(m, { titulo1: v('#plT1'), titulo2: v('#plT2'), subtitulo: v('#plSub'), frase: v('#plFra'), organiza: v('#plOrg'), logos, color });
+        if (fondo) m.fondo = fondo; else delete m.fondo;
+        guardar(false, true); cerrarHoja(); toast('Plantilla guardada en este celular.');
+        if (alVolver) alVolver();
+      };
+    });
+  }
+  // Foto de fondo: JPEG que cubre 1080×1920 (pesa poco y se ve nítida).
+  function redimensionarJpeg(src, W, H) {
+    return new Promise((res, rej) => {
+      const im = new Image();
+      im.onload = () => {
+        const k = Math.max(W / im.width, H / im.height);
+        const c = document.createElement('canvas'); c.width = W; c.height = H;
+        const x = c.getContext('2d'); x.drawImage(im, (W - im.width * k) / 2, (H - im.height * k) / 2, im.width * k, im.height * k);
+        res(c.toDataURL('image/jpeg', 0.82));
+      };
+      im.onerror = () => rej(new Error('No se pudo leer la imagen.'));
+      im.src = src;
+    });
   }
 
   // ---------- Delegados de equipo ----------
@@ -1457,7 +1656,7 @@
     const t = torneo();
     const ed = nav.editarCal;
     cabecera('Partidos', ed ? 'Editando el calendario' : t.nombre,
-      `${ed || !t.partidos.length ? '' : `<button class="icono" id="arbLinks" aria-label="Links para árbitros">${ICO.pito}</button>`}<button class="icono ${ed ? 'on' : ''}" id="edCal" aria-label="${ed ? 'Terminar de editar' : 'Editar calendario'}">${ed ? ICO.listo : ICO.lapiz}</button>`);
+      `${ed || !t.partidos.length ? '' : `<button class="icono" id="imgJor" aria-label="Imagen de la jornada">${ICO.foto}</button><button class="icono" id="arbLinks" aria-label="Links para árbitros">${ICO.pito}</button>`}<button class="icono ${ed ? 'on' : ''}" id="edCal" aria-label="${ed ? 'Terminar de editar' : 'Editar calendario'}">${ed ? ICO.listo : ICO.lapiz}</button>`);
     const liga = t.partidos.filter(p => p.fase === 'liga');
     let h = '';
     const cfg = t.config;
@@ -1515,7 +1714,7 @@
         const juegan = new Set(); ps.forEach(p => { juegan.add(p.local); juegan.add(p.visita); });
         const suizo = cfg.formato === 'suizo';
         const descansa = cfg.formato === 'grupos' ? [] : suizo ? (t.byes || []).filter(b => b.ronda === j).map(b => equipo(b.equipo)).filter(Boolean) : t.equipos.filter(e => !juegan.has(e.id));
-        h += `<div class="seccion">${suizo ? 'Ronda' : 'Jornada'} ${j}${ed ? ` <button class="chip" data-progj="${j}">Programar fecha</button>` : ''}</div>` + ps.map(tarjetaPartido).join('') +
+        h += `<div class="seccion">${suizo ? 'Ronda' : 'Jornada'} ${j}${ed ? ` <button class="chip" data-progj="${j}">Programar fecha</button>` : ` <button class="chip" data-imgj="liga:${j}">${ICO.foto} Imagen</button>`}</div>` + ps.map(tarjetaPartido).join('') +
           (descansa.length ? `<p class="nota" style="margin:-2px 4px 8px">${suizo ? 'Libre (suma 1 punto)' : 'Descansa'}: ${descansa.map(e => esc(e.nombre)).join(', ')}</p>` : '');
       }
       if (cfg.formato === 'suizo' && !ed) {
@@ -1536,6 +1735,8 @@
     $$('[data-progj]').forEach(b => { b.onclick = () => hojaProgramarJornada(+b.dataset.progj); });
     $('#edCal').onclick = () => { nav.editarCal = !nav.editarCal; render(); };
     if ($('#arbLinks')) $('#arbLinks').onclick = () => hojaLinkArbitro([]);
+    if ($('#imgJor')) $('#imgJor').onclick = () => hojaImagenJornada(null);
+    $$('[data-imgj]').forEach(b => { b.onclick = () => hojaImagenJornada(b.dataset.imgj); });
     if ($('#listoEd')) $('#listoEd').onclick = () => { nav.editarCal = false; render(); };
     if ($('#addP')) $('#addP').onclick = () => hojaEditarPartido(null);
     const gen = $('#gen');
@@ -1799,6 +2000,7 @@
         <div class="jug" style="border:0"><input class="num" id="nNum" inputmode="numeric" maxlength="3" placeholder="#"><input id="nNom" maxlength="60" placeholder="Nombre del jugador" enterkeyhint="done"><button class="mini arq" id="nArq" title="Arquero">A</button><button class="mini" id="nAdd" aria-label="Agregar">${ICO.mas}</button></div>
         <p class="nota">${fam() === 'goles' ? 'Toca <b>A</b> si quieres marcar arqueros (es opcional: cualquiera puede atajar). ' : ''}Este torneo admite hasta ${max} jugadores por ${E.uno} (puedes cambiarlo en Ajustes).</p>
       </div>
+      ${E.modo === 'equipo' ? tarjetaCuerpo(e) : ''}
       <button class="btn rojo ancho" id="delEq" style="margin-top:6px">${ICO.borrar} Eliminar ${E.uno}</button>`}`;
 
     const nom = $('#nomEq');
@@ -1870,6 +2072,15 @@
     $('#nAdd').onclick = agregar;
     $('#nNom').onkeydown = (ev) => { if (ev.key === 'Enter') agregar(); };
     $('#jPegar').onclick = () => hojaTexto(e);
+    $$('[data-cu]').forEach(i => {
+      i.onchange = () => {
+        e.cuerpo = e.cuerpo || {};
+        const v = i.value.trim().replace(/\s+/g, ' ').slice(0, 60);
+        if (v) e.cuerpo[i.dataset.cu] = v; else delete e.cuerpo[i.dataset.cu];
+        if (!Object.keys(e.cuerpo).length) delete e.cuerpo;
+        guardar(); toast('Guardado.');
+      };
+    });
     if ($('#linkIns')) $('#linkIns').onclick = () => hojaLinkInscripcion(e);
     $$('[data-dlg]').forEach(b => { b.onclick = () => hojaDelegado(e, b.dataset.dlg); });
     $$('[data-dlgq]').forEach(b => {
@@ -2184,6 +2395,9 @@
     const cfg = torneo().config;
     const seg = Math.floor(transcurrido(p));
     const e = Object.assign({ id: T.uid(), tiempo: p.reloj.tiempo, seg: seg, abs: T.absoluto(cfg, p.reloj.tiempo, seg), ts: Date.now() }, ev);
+    for (const jid of [e.jugador, e.asistencia]) {
+      if (jid && p.convocados && Array.isArray(p.convocados[e.equipo]) && p.convocados[e.equipo].indexOf(jid) < 0) p.convocados[e.equipo].push(jid);
+    }
     if (DP.familia(torneo()) === 'voleibol' || (DP.familia(torneo()) === 'tejo' && !(cfg.minutosTiempo > 0))) { e.seg = 0; e.abs = p.eventos.length; }
     if (e.tipo === 'gol' || e.tipo === 'autogol') {
       const recibe = e.tipo === 'gol' ? T.otro(p, e.equipo) : e.equipo;
@@ -2236,6 +2450,8 @@
         <div class="goles"><i>vs</i></div>
         <div class="eqm">${escudo(p.visita, 64)}<b>${esc(nombreEq(p.visita))}</b></div></div></div>
       ${susp.length ? `<div class="tarjeta"><h2>Suspendidos</h2>${susp.map(s => `<div style="display:flex;gap:8px;align-items:center;padding:4px 0">${escudo(s.equipo.id, 20)}<b style="flex:1">${esc(s.jugador.nombre)}</b><span class="etq">${esc(s.motivo)}</span></div>`).join('')}<p class="nota">No deberían jugar este partido.</p></div>` : ''}
+      ${tarjetaConvocatoria(p)}
+      <details class="tarjeta"><summary><b>Árbitros y mesa</b> <span class="nota">(para la planilla, opcional)</span></summary>${camposOficiales(p, 'pp')}</details>
       ${fam() !== 'goles' ? '' : `<div class="tarjeta"><h2>¿Quién ataja? <small style="font-weight:400;font-size:14px">(opcional)</small></h2>
         <label class="campo">${esc(nombreEq(p.local))}<select id="aL">${opcionesArquero(p.local)}</select></label>
         <label class="campo">${esc(nombreEq(p.visita))}<select id="aV">${opcionesArquero(p.visita)}</select></label>
@@ -2260,6 +2476,8 @@
       toast('Toca ▶ para arrancar el reloj.');
     };
     $('#rapido').onclick = () => resultadoRapido(p);
+    enlazarConvocatoria(p);
+    $$('[data-of]').forEach(i => { i.onchange = () => { leerOficiales(p, $view); guardar(true); }; });
     if ($('#editP')) $('#editP').onclick = () => hojaEditarPartido(p);
     if ($('#linkArb')) $('#linkArb').onclick = () => hojaLinkArbitro([p.id]);
   }
@@ -2872,12 +3090,16 @@
     let js = (e ? e.jugadores : []).slice();
     if (opts.arqueros) js.sort((a, b) => b.arquero - a.arquero);
     if (opts.excluir) js = js.filter(j => j.id !== opts.excluir);
+    const pa = partidoEnPantalla();
+    const conv = pa && pa.convocados && Array.isArray(pa.convocados[eq]) ? new Set(pa.convocados[eq]) : null;
+    const ausentes = conv ? js.filter(j => !conv.has(j.id) && j.id !== selId).length : 0;
     const sinNom = opts.sinNombre ? `<button class="jbtn ninguno ${selId === '' ? 'on' : ''}" data-j=""><b>—</b><span>${esc(opts.sinNombre)}</span></button>` : '';
     if (!js.length && !sinNom) return '<p class="nota">Este equipo no tiene jugadores inscritos.</p>';
     return `<div class="jugadores-g">${sinNom}${js.map(j => {
       const susp = s[j.id] && s[j.id].pendientes > 0;
-      return `<button class="jbtn ${selId === j.id ? 'on' : ''} ${susp ? 'susp' : ''}" data-j="${esc(j.id)}"><b>${j.numero == null ? '·' : esc(j.numero)}</b><span>${esc(j.nombre)}${j.arquero ? ' (A)' : ''}${susp ? ' · suspendido' : ''}</span></button>`;
-    }).join('')}</div>`;
+      const aus = conv && !conv.has(j.id) && j.id !== selId;
+      return `<button class="jbtn ${selId === j.id ? 'on' : ''} ${susp ? 'susp' : ''} ${aus ? 'ausente' : ''}" data-j="${esc(j.id)}"><b>${j.numero == null ? '·' : esc(j.numero)}</b><span>${esc(j.nombre)}${j.arquero ? ' (A)' : ''}${susp ? ' · suspendido' : ''}</span></button>`;
+    }).join('')}</div>${ausentes ? `<button class="btn-link ver-ausentes" data-ausentes>Ver ${ausentes === 1 ? 'el que no llegó' : 'los ' + ausentes + ' que no llegaron'}</button>` : ''}`;
   }
 
   // Hoja para escoger un jugador (o «sin jugador»); al tocar, guarda.
@@ -3045,8 +3267,10 @@
         <label class="campo">${esc(nombreEq(p.local))}<select id="raL">${opcionesArquero(p.local, (p.arqueros || {})[p.local] || '')}</select></label>
         <label class="campo">${esc(nombreEq(p.visita))}<select id="raV">${opcionesArquero(p.visita, (p.arqueros || {})[p.visita] || '')}</select></label>
         <p class="nota" style="margin:0">Opcional: es solo para la estadística personal; la valla menos vencida cuenta los goles del equipo.</p></div>`}
+      ${DP.etiquetas(t).modo === 'equipo' && fam() !== 'ajedrez' ? `<button class="btn naranja ancho" id="planillaPdf" style="margin-bottom:10px">${ICO.compartir} Planilla oficial (PDF)</button>` : ''}
       <div class="fila-btns"><button class="btn suave" id="mvpB">Cambiar figura</button><button class="btn claro" id="reabrir">Reabrir partido</button></div>
       ${posteriores.empezados ? '<p class="nota">No se puede reabrir: la fase siguiente ya empezó.</p>' : ''}`;
+    if ($('#planillaPdf')) $('#planillaPdf').onclick = () => hojaPlanilla(p);
     const cambiarArq = (eq, val) => { p.arqueros = p.arqueros || {}; p.arqueros[eq] = val || null; guardar(); toast('Arquero actualizado.'); };
     if ($('#raL')) $('#raL').onchange = (e) => cambiarArq(p.local, e.target.value);
     if ($('#raV')) $('#raV').onchange = (e) => cambiarArq(p.visita, e.target.value);
@@ -3236,7 +3460,12 @@
         ${c.marcaSets === 'juegos' ? `<label class="interruptor">Punto de oro en 40-40 (si no, ventaja)<input type="checkbox" id="cOro" ${c.puntoOro !== false ? 'checked' : ''}></label>
           <label class="interruptor">Tercer set como súper tie-break a 10<input type="checkbox" id="cStb" ${c.superTiebreak ? 'checked' : ''}></label>` : ''}
         ${f === 'goles' ? `<div class="dos">${num('cAma', 'Amarillas = 1 fecha (0 = no)', c.amarillasSuspension, 0, 10)}${num('cRoj', 'Fechas por roja', c.fechasRoja, 0, 5)}</div>` : ''}
-        ${DP.etiquetas(t).modo === 'equipo' ? `<label class="campo">Cierre de inscripciones (opcional)<input type="date" id="cCierre" value="${esc(c.cierreInscripcion || '')}"></label><p class="nota" style="margin-top:-4px">Después de esa fecha los delegados ya no pueden pedir jugadores nuevos; sí correcciones.</p>` : ''}
+        ${DP.etiquetas(t).modo === 'equipo' ? `<div class="paso-t">Planilla oficial</div>
+          <label class="campo">Categoría<input id="cCat" maxlength="40" value="${esc(c.categoria || '')}" placeholder="Ej.: Libre, Sub-17, Veteranos"></label>
+          <label class="campo">Rama<select id="cRama"><option value="">Sin indicar</option>${['M', 'F', 'Mixto'].map(r => `<option value="${r}" ${c.rama === r ? 'selected' : ''}>${r === 'M' ? 'Masculina' : r === 'F' ? 'Femenina' : 'Mixta'}</option>`).join('')}</select></label>
+          <div class="fila-btns" style="margin-bottom:8px"><button class="btn suave" id="cBanner">${ICO.foto} ${t.medios && t.medios.banner ? 'Cambiar banner' : 'Banner del encabezado'}</button>${t.medios && t.medios.banner ? '<button class="btn claro" id="cBannerQ">Quitar banner</button>' : ''}</div>
+          <p class="nota" style="margin-top:-4px">El banner es la franja de arriba de la planilla (con logos y nombre del torneo). Sin banner, sale el nombre del torneo.</p>
+          <label class="campo">Cierre de inscripciones (opcional)<input type="date" id="cCierre" value="${esc(c.cierreInscripcion || '')}"></label><p class="nota" style="margin-top:-4px">Después de esa fecha los delegados ya no pueden pedir jugadores nuevos; sí correcciones.</p>` : ''}
         ${DP.deporte(t.deporte).tipico ? '<p class="nota" style="color:var(--naranja)">Las duraciones de este deporte son valores típicos: ajústalas al reglamento de tu torneo.</p>' : ''}
       </div>
       <div class="tarjeta"><h2>Leer planillas con Gemini</h2>
@@ -3289,6 +3518,8 @@
       if ($('#cGru')) c.grupos = entero('cGru', 2, 8, 2);
       if ($('#cPas')) { const v = entero('cPas', 1, 4, 2); c.pasanPorGrupo = v === 3 ? 2 : v; }
       if ($('#cAma')) c.amarillasSuspension = entero('cAma', 0, 10, 3);
+      if ($('#cCat')) { const v = $('#cCat').value.trim().slice(0, 40); if (v) c.categoria = v; else delete c.categoria; }
+      if ($('#cRama')) { const v = $('#cRama').value; if (v) c.rama = v; else delete c.rama; }
       if ($('#cCierre')) { const v = $('#cCierre').value; if (/^\d{4}-\d{2}-\d{2}$/.test(v)) c.cierreInscripcion = v; else delete c.cierreInscripcion; }
       if ($('#cRoj')) c.fechasRoja = entero('cRoj', 0, 5, 1);
       if ($('#cPg')) c.puntos.g = entero('cPg', 1, 5, c.puntos.g);
@@ -3306,6 +3537,15 @@
     $$('#view input:not(#gKey)').forEach(i => { i.onchange = () => { aplicar(); if (i.id === 'cCla' || i.id === 'cPas' || i.id === 'cGru') render(); }; });
     $$('[data-fmt]').forEach(b => { b.onclick = () => { aplicar(); c.formato = b.dataset.fmt; guardar(); render(); }; });
     $('#gKey').onchange = () => { db.gemini = $('#gKey').value.trim(); db.modelo = ''; guardar(); };
+    if ($('#cRama')) $('#cRama').onchange = aplicar;
+    if ($('#cBanner')) $('#cBanner').onclick = async () => {
+      try {
+        const src = await obtenerImagen('Banner de la planilla'); if (!src) return;
+        t.medios = t.medios || {}; t.medios.banner = await redimensionar(src, 1600, false);
+        guardar(false, true); toast('Banner guardado en este celular.'); render();
+      } catch (e) { toast(e.message); }
+    };
+    if ($('#cBannerQ')) $('#cBannerQ').onclick = () => { delete t.medios.banner; guardar(false, true); render(); };
     $('#gProbar').onclick = async () => {
       db.gemini = $('#gKey').value.trim(); guardar();
       const est = $('#gEstado');
