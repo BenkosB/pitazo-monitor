@@ -60,7 +60,7 @@
     const disp = {}; for (const x of d.dispositivos || []) disp[x.tipo] = x;
     const z = { total: 0, d1: 0, d7: 0, d30: 0 };
     const suma = (...tipos) => tipos.reduce((a, k) => { const x = disp[k] || z; return { total: a.total + x.total, d7: a.d7 + x.d7, d30: a.d30 + x.d30, d1: a.d1 + x.d1 }; }, { total: 0, d1: 0, d7: 0, d30: 0 });
-    const app = suma('app'), web = suma('web'), mon = suma('monitor', 'monitor-web');
+    const app = suma('app'), web = suma('web'), mon = suma('monitor', 'monitor-web'), arb = suma('arbitro');
     const maxDep = Math.max(1, ...(d.deportes || []).map(x => x.n));
     const q = filtro.toLowerCase();
     const orgs = (d.organizadores || []).filter(o => !q || [o.nombre, o.municipio, o.institucion, o.correo, o.celular].join(' ').toLowerCase().indexOf(q) >= 0);
@@ -73,6 +73,7 @@
         ${kpi(app.total, 'Celulares con Pitazo', app.d7 + ' abiertos en 7 días')}
         ${kpi(web.total, 'Navegadores administrando', web.d7 + ' en 7 días')}
         ${kpi(mon.total, 'Dispositivos con el monitor', mon.d1 + ' hoy · ' + mon.d7 + ' en 7 días · ' + mon.d30 + ' en 30 días')}
+        ${kpi(arb.total, 'Árbitros con Pitazo Árbitro', arb.d1 + ' hoy · ' + arb.d7 + ' en 7 días')}
         ${kpi(r.db_mb + ' MB', 'Base de datos usada', 'de 500 MB del plan gratuito')}
       </div>
       <div class="tarjeta"><h2>Deportes</h2><div class="barras">${(d.deportes || []).map(x => `<div class="fila"><span>${esc(nombreDep(x.deporte))}</span><span class="pista"><i style="width:${Math.round(100 * x.n / maxDep)}%"></i></span><b>${x.n}</b></div>`).join('') || '<p class="nota">Sin torneos.</p>'}</div></div>
