@@ -125,7 +125,7 @@
 
   // ---------- Monitor en vivo (publicación en el servidor) ----------
   const MONITOR_URL = 'https://benkosb.github.io/pitazo-monitor/';
-  const VERSION = '2.9.1';
+  const VERSION = '2.9.2';
   const Nube = window.Nube;
   let tPub = null, pubEnCurso = false, pubPendiente = false;
   const estadoPub = { ok: null, txt: '', hora: 0 };
@@ -760,7 +760,7 @@
 
   function textoLinkArbitro(t, l) {
     const ps = (l.partidos || []).map(partido).filter(Boolean).map(p => '• ' + nombreEq(p.local) + ' vs ' + nombreEq(p.visita)).join('\n');
-    return `${l.nombre ? 'Hola ' + l.nombre + '. ' : ''}Link para planillar en «${t.nombre}» (vence ${venceTxt(l)}):\n${ps}\n\n${urlArbitro(l.token)}\n\nÁbrelo en el celular: no hay que instalar nada. Lo que registres se ve en vivo en el monitor.`;
+    return `${l.nombre ? 'Hola ' + l.nombre + '. ' : ''}Link para planillar en «${t.nombre}» (vence ${venceTxt(l)}):\n${ps}\n\n${urlArbitro(l.token)}\n\nÁbrelo en el celular: no hay que instalar nada. Lo que registres se ve en vivo en el monitor.\n\nSi eres el árbitro y usas la app Pitazo Árbitro, pega este link en ella: ahí llevas tu propia libreta y la comparas con lo oficial.`;
   }
 
   function hojaLinkArbitro(pre) {
