@@ -125,7 +125,7 @@
 
   // ---------- Monitor en vivo (publicación en el servidor) ----------
   const MONITOR_URL = 'https://benkosb.github.io/pitazo-monitor/';
-  const VERSION = '2.9.0';
+  const VERSION = '2.9.1';
   const Nube = window.Nube;
   let tPub = null, pubEnCurso = false, pubPendiente = false;
   const estadoPub = { ok: null, txt: '', hora: 0 };
@@ -634,9 +634,10 @@
   function textoPlataforma(a) {
     if (!a) return 'Pega un link de YouTube, Facebook, TikTok o Instagram.';
     const n = Envivo.nombre(a.plataforma);
-    if (a.embed) return `${n}: se verá dentro del monitor.`;
+    if (a.embed) return `${n}: se verá dentro del monitor.${a.plataforma === 'facebook' ? ' El video debe estar en Público; si no, el monitor mostrará el botón para abrirlo en Facebook.' : ''}`;
     if (a.plataforma === 'youtube') return 'YouTube: este link abre el canal. Para verlo dentro del monitor, usa el link del video en vivo (youtube.com/live/… o youtube.com/watch?v=…).';
-    if (a.plataforma === 'facebook') return 'Facebook: este link se abrirá en la app de Facebook. Para verlo dentro del monitor, usa el link del video (facebook.com/…/videos/…).';
+    if (a.plataforma === 'facebook' && a.corto) return 'Facebook: este es un link corto para compartir y Facebook no deja verlo dentro del monitor (saldrá un botón y un QR). Para verlo dentro: en el video en vivo toca ⋯ → «Insertar» y pega aquí ese código, o pega el link completo (facebook.com/…/videos/…). El video debe estar en Público.';
+    if (a.plataforma === 'facebook') return 'Facebook: este link se abrirá en la app de Facebook. Para verlo dentro del monitor, usa el link del video (facebook.com/…/videos/…) o el código «Insertar».';
     return `${n} no deja ver sus transmisiones dentro de otras páginas: el monitor mostrará un botón y un código QR para abrirla en ${n}.`;
   }
   function hojaTransmision(p) {
@@ -644,7 +645,7 @@
     const actual = p ? p.transmision : t.transmision;
     abrirHoja(`<h3>${p ? 'Transmisión del partido' : 'Transmisión del torneo'}</h3>
       <p class="nota" style="margin:0 0 10px">${p ? esc(nombreEq(p.local)) + ' vs ' + esc(nombreEq(p.visita)) + '. Mientras este partido esté en juego, el monitor muestra esta transmisión.' : 'Se muestra en el monitor cuando no hay un partido con transmisión propia.'}</p>
-      <label class="campo">Link de la transmisión<input id="trUrl" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://www.youtube.com/live/…" value="${esc(actual ? actual.url : '')}"></label>
+      <label class="campo">Link de la transmisión<input id="trUrl" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Link o código «Insertar»" value="${esc(actual ? actual.url : '')}"></label>
       <p class="nota" id="trInfo" role="status"></p>
       <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button>${actual ? '<button class="btn claro" data-quitar>Quitar</button>' : ''}<button class="btn naranja" data-si>Guardar</button></div>`, (pn) => {
       const inp = $('#trUrl', pn), info = $('#trInfo', pn);

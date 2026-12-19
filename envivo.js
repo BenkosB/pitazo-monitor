@@ -18,7 +18,13 @@
   // Devuelve { plataforma, url, embed } o null si el link no es de una plataforma conocida.
   function analizar(texto) {
     let s = String(texto == null ? '' : texto).trim();
-    if (!s || s.length > 600 || /\s/.test(s)) return null;
+    // Código «Insertar» de Facebook o YouTube: se toma la dirección del src del iframe.
+    if (/^<iframe[\s>]/i.test(s) && s.length <= 3000) {
+      const m = s.match(/\ssrc\s*=\s*["']([^"']+)["']/i);
+      if (!m) return null;
+      s = m[1].replace(/&amp;/g, '&').trim();
+    }
+    if (!s || s.length > 1200 || /\s/.test(s)) return null;
     if (!/^https?:\/\//i.test(s)) s = 'https://' + s;
     let u;
     try { u = new URL(s); } catch (e) { return null; }
@@ -38,10 +44,17 @@
       const url = id ? 'https://www.youtube.com/watch?v=' + id : canal ? 'https://www.youtube.com/channel/' + canal + '/live' : 'https://www.youtube.com' + u.pathname + u.search;
       return { plataforma: 'youtube', url, embed: id ? { yt: id } : canal ? { ytc: canal } : null };
     }
+    if ((h === 'facebook.com' || h === 'fb.com') && partes[0] === 'plugins' && u.searchParams.get('href')) {
+      const a = analizar(u.searchParams.get('href'));
+      return a && a.plataforma === 'facebook' ? a : null;
+    }
     if (h === 'facebook.com' || h === 'fb.com' || h === 'fb.watch') {
       const url = 'https://' + (h === 'fb.watch' ? 'fb.watch' : 'www.facebook.com') + u.pathname + u.search;
-      const video = h !== 'fb.watch' && (/\/videos?\//.test(u.pathname) || /^\/(watch|video\.php|reel)/.test(u.pathname) || partes[1] === 'live' || partes[0] === 'share');
-      return { plataforma: 'facebook', url, embed: video ? { fb: url } : null };
+      // Los links cortos para compartir (facebook.com/share/… y fb.watch) no funcionan dentro de otras
+      // páginas: Facebook los rechaza. Esos se abren en la app (botón y QR).
+      const corto = h === 'fb.watch' || partes[0] === 'share';
+      const video = !corto && (/\/videos?\//.test(u.pathname) || /^\/(watch|video\.php|reel)/.test(u.pathname) || partes[1] === 'live');
+      return { plataforma: 'facebook', url, embed: video ? { fb: url } : null, corto };
     }
     if (h === 'tiktok.com') return { plataforma: 'tiktok', url: 'https://www.tiktok.com' + u.pathname + u.search, embed: null };
     if (h === 'instagram.com' || h === 'instagr.am') return { plataforma: 'instagram', url: 'https://www.instagram.com' + u.pathname, embed: null };
