@@ -330,7 +330,8 @@
         .slice().sort((a, b) => (a.numero == null ? 999 : a.numero) - (b.numero == null ? 999 : b.numero));
     };
     const nFilas = Math.max(12, jugadoresDe(p.local).length, jugadoresDe(p.visita).length);
-    const altoFila = Math.max(9, Math.min(19, (PH - 24 - y - 12) / (2 * (nFilas + 6))));
+    const NOV = 96; // espacio para novedades y observaciones de los árbitros
+    const altoFila = Math.max(8, Math.min(19, (PH - 24 - y - 12 - NOV - 8) / (2 * (nFilas + 6))));
     const bloque = (eqId, letra, y0) => {
       const e = op.equipo(eqId) || {};
       const cu = e.cuerpo || {};
@@ -417,7 +418,30 @@
     };
     y = bloque(p.local, 'A', y) + 6;
     linea(L, y - 3, R, y - 3, 1.6);
-    bloque(p.visita, 'B', y + 3);
+    y = bloque(p.visita, 'B', y + 3) + 8;
+    // Novedades / observaciones: renglones para escribir a mano; si el planillero escribió algo, sale impreso.
+    const yN = Math.min(y, PH - 22 - NOV);
+    caja(L, yN, Wt, NOV, null, 1.2);
+    x.fillStyle = '#d9d9d9'; x.fillRect(L + 0.6, yN + 0.6, Wt - 1.2, 13);
+    linea(L, yN + 14, R, yN + 14);
+    txt('NOVEDADES Y OBSERVACIONES DE LOS ÁRBITROS', L + 4, yN + 7.5, { tam: 7.6 });
+    txt('(incidentes, informe arbitral, protestas, lesiones)', R - 4, yN + 7.5, { al: 'right', peso: 400, tam: 6.4, color: '#555' });
+    const renH = (NOV - 14) / 6;
+    for (let i = 1; i < 6; i++) linea(L + 4, yN + 14 + renH * i, R - 4, yN + 14 + renH * i, 0.35);
+    const nov = String(p.novedades || '').trim();
+    if (nov) {
+      x.font = `400 8px ${TXT}`;
+      const out = [];
+      for (const parrafo of nov.split(/\n+/)) {
+        let cur = '';
+        for (const w of parrafo.split(/\s+/).filter(Boolean)) {
+          const pr = cur ? cur + ' ' + w : w;
+          if (x.measureText(pr).width <= Wt - 12) cur = pr; else { if (cur) out.push(cur); cur = w; }
+        }
+        if (cur) out.push(cur);
+      }
+      out.slice(0, 6).forEach((l, i) => dato(i === 5 && out.length > 6 ? l + ' …' : l, L + 6, yN + 14 + renH * (i + 1) - 4.5, Wt - 12));
+    }
     x.font = `400 6px ${TXT}`; x.fillStyle = '#777'; x.textAlign = 'right';
     x.fillText('Generada con Pitazo · ' + new Date().toLocaleString('es-CO'), R, PH - 10);
     return { canvas: c, ancho: PW, alto: PH };

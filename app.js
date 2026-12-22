@@ -125,7 +125,7 @@
 
   // ---------- Monitor en vivo (publicación en el servidor) ----------
   const MONITOR_URL = 'https://benkosb.github.io/pitazo-monitor/';
-  const VERSION = '2.9.2';
+  const VERSION = '2.9.3';
   const Nube = window.Nube;
   let tPub = null, pubEnCurso = false, pubPendiente = false;
   const estadoPub = { ok: null, txt: '', hora: 0 };
@@ -907,10 +907,12 @@
     abrirHoja(`<h3>Planilla oficial</h3>
       <p class="nota" style="margin:0 0 8px">Se arma con los jugadores que llegaron, los goles, las tarjetas con su minuto, las faltas acumulativas y los tiempos muertos. Completa los oficiales del partido si faltan.</p>
       ${camposOficiales(p, 'po')}
+      <label class="campo">Novedades y observaciones de los árbitros <span class="nota">(opcional)</span><textarea id="poNov" rows="4" maxlength="600" placeholder="Incidentes, protestas, lesiones, informe arbitral… Si lo dejas vacío, la planilla trae los renglones para escribir a mano.">${esc(p.novedades || '')}</textarea></label>
       <div class="fila-btns"><button class="btn claro" data-no>Cerrar</button><button class="btn naranja" data-si>${ICO.compartir} Generar PDF</button></div>`, (pn) => {
-      pn.querySelector('[data-no]').onclick = () => { leerOficiales(p, pn); guardar(true); cerrarHoja(); };
+      const leerNov = () => { const v = $('#poNov', pn).value.trim().slice(0, 600); if (v) p.novedades = v; else delete p.novedades; };
+      pn.querySelector('[data-no]').onclick = () => { leerOficiales(p, pn); leerNov(); guardar(true); cerrarHoja(); };
       pn.querySelector('[data-si]').onclick = async (ev) => {
-        leerOficiales(p, pn); guardar(true);
+        leerOficiales(p, pn); leerNov(); guardar(true);
         const b = ev.currentTarget; b.disabled = true; b.textContent = 'Generando…';
         try {
           const g = T.ganador(p, t);
