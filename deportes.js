@@ -20,6 +20,12 @@
     fechasRoja: 1,
     tarjetaAzul: false,       // azul: sale del partido y lo puede reemplazar otro (fútbol de salón)
     azulesSuspension: 2,      // cada N azules acumuladas = 1 fecha
+    jugadoresCancha: 0,       // titulares por equipo (0 = no se piden)
+    usarCambios: false,       // botón «Cambio» en el partido en vivo
+    maxCambios: 0,            // 0 = sin límite
+    reingreso: true,          // ¿puede volver a entrar quien salió?
+    canchas: [],              // canchas del torneo, para programar y avisar choques
+    minutosBloque: 0,         // minutos que ocupa un partido en la cancha (0 = se calcula)
     desempate: null           // null = orden de siempre; ver PLANTILLAS_DESEMPATE en torneo.js
   };
 
@@ -33,34 +39,34 @@
   const DEPORTES = {
     futbol11: {
       nombre: 'Fútbol 11', corto: 'Fútbol', familia: 'goles',
-      config: Object.assign({}, GOLES, { minutosTiempo: 45, minutosProrroga: 15, maxJugadores: 25 }),
+      config: Object.assign({}, GOLES, { minutosTiempo: 45, minutosProrroga: 15, jugadoresCancha: 11, usarCambios: true, maxCambios: 5, reingreso: false, maxJugadores: 25 }),
       reglas: 'Reglas de Juego IFAB: 2 tiempos de 45 min con el reloj corriendo (más el tiempo añadido) y, en eliminación, prórroga de 2 × 15 min y penales.'
     },
     futbol8: {
       nombre: 'Fútbol 8', corto: 'Fútbol 8', familia: 'goles',
-      config: Object.assign({}, GOLES, { minutosTiempo: 30, minutosProrroga: 5, maxJugadores: 18 }),
+      config: Object.assign({}, GOLES, { minutosTiempo: 30, minutosProrroga: 5, jugadoresCancha: 8, usarCambios: true, maxJugadores: 18 }),
       reglas: 'No hay un reglamento único en Colombia: se dejan 2 tiempos de 30 min como valor típico. Ajústalo al reglamento de tu torneo.', tipico: true
     },
     futbol7: {
       nombre: 'Fútbol 7', corto: 'Fútbol 7', familia: 'goles',
-      config: Object.assign({}, GOLES, { minutosTiempo: 25, minutosProrroga: 5, maxJugadores: 16 }),
+      config: Object.assign({}, GOLES, { minutosTiempo: 25, minutosProrroga: 5, jugadoresCancha: 7, usarCambios: true, maxJugadores: 16 }),
       reglas: 'No hay un reglamento único en Colombia: se dejan 2 tiempos de 25 min como valor típico. Ajústalo al reglamento de tu torneo.', tipico: true
     },
     futbol6: {
       nombre: 'Fútbol 6', corto: 'Fútbol 6', familia: 'goles',
-      config: Object.assign({}, GOLES, { minutosTiempo: 20, minutosProrroga: 5, maxJugadores: 14 }),
+      config: Object.assign({}, GOLES, { minutosTiempo: 20, minutosProrroga: 5, jugadoresCancha: 6, usarCambios: true, maxJugadores: 14 }),
       reglas: 'No hay un reglamento único en Colombia: se dejan 2 tiempos de 20 min como valor típico. Ajústalo al reglamento de tu torneo.', tipico: true
     },
     futbol5: {
       nombre: 'Fútbol 5', corto: 'Fútbol 5', familia: 'goles',
-      config: Object.assign({}, GOLES, { minutosTiempo: 20, minutosProrroga: 5, maxJugadores: 12 }),
+      config: Object.assign({}, GOLES, { minutosTiempo: 20, minutosProrroga: 5, jugadoresCancha: 5, usarCambios: true, maxJugadores: 12 }),
       reglas: 'No hay un reglamento único en Colombia: se dejan 2 tiempos de 20 min como valor típico. Ajústalo al reglamento de tu torneo.', tipico: true
     },
     futsal: {
       nombre: 'Fútbol sala (FIFA)', corto: 'Fútbol sala', familia: 'goles',
       config: Object.assign({}, GOLES, {
         minutosTiempo: 20, minutosProrroga: 5, relojDescendente: true,
-        faltasSinCastigo: 5, tmPorPeriodo: 1, minutosInferioridad: 2, maxJugadores: 14, woMarcador: 5
+        faltasSinCastigo: 5, tmPorPeriodo: 1, minutosInferioridad: 2, jugadoresCancha: 5, maxJugadores: 14, woMarcador: 5
       }),
       reglas: 'Reglas de Futsal FIFA: 2 tiempos de 20 min de juego efectivo, 1 tiempo muerto por equipo en cada tiempo, desde la 6.ª falta acumulada tiro libre directo sin barrera y, con una roja, 2 min con uno menos salvo que reciba gol.'
     },
@@ -68,7 +74,7 @@
       nombre: 'Microfútbol / fútbol de salón', corto: 'Microfútbol', familia: 'goles',
       config: Object.assign({}, GOLES, {
         minutosTiempo: 20, minutosProrroga: 5, relojDescendente: true,
-        faltasSinCastigo: 5, tmPorPeriodo: 1, minutosInferioridad: 0, maxJugadores: 14, tarjetaAzul: true
+        faltasSinCastigo: 5, tmPorPeriodo: 1, minutosInferioridad: 0, jugadoresCancha: 5, maxJugadores: 14, tarjetaAzul: true
       }),
       reglas: 'Reglas de fútbol de salón AMF (Fecolfutsalón, 2016): 40 min de juego efectivo en 2 tiempos y, desde la 6.ª falta acumulable del equipo, tiro castigo sin barrera. Tarjeta azul como en los Juegos Intercolegiados 2026 de Mindeporte: dos amarillas en un partido equivalen a una azul, y dos azules acumuladas son una fecha. Revisa el tiempo muerto y las demás reglas de tu liga.'
     },
@@ -78,7 +84,7 @@
         periodos: 4, minutosTiempo: 10, minutosProrroga: 5, relojDescendente: true,
         valores: [1, 2, 3], bonusFaltas: 5, posesionFaltas: 0, faltasPersonales: 5,
         tmMitad1: 2, tmMitad2: 3, tmProrroga: 1, limitePuntos: 0, prorrogaPuntos: 0,
-        puntos: { g: 2, e: 0, p: 1 }, maxJugadores: 12, amarillasSuspension: 0, woMarcador: 20
+        puntos: { g: 2, e: 0, p: 1 }, jugadoresCancha: 5, maxJugadores: 12, amarillasSuspension: 0, woMarcador: 20
       },
       reglas: 'Reglas FIBA: 4 cuartos de 10 min y prórrogas de 5 min hasta desempatar; desde la 5.ª falta de equipo en un cuarto, 2 tiros libres; un jugador sale con 5 faltas; tiempos muertos: 2 en la primera mitad, 3 en la segunda y 1 por prórroga. Clasificación: 2 puntos por partido ganado y 1 por perdido.'
     },
@@ -88,7 +94,7 @@
         periodos: 1, minutosTiempo: 10, minutosProrroga: 0, relojDescendente: true,
         valores: [1, 2], bonusFaltas: 7, posesionFaltas: 10, faltasPersonales: 0,
         tmMitad1: 1, tmMitad2: 0, tmProrroga: 0, limitePuntos: 21, prorrogaPuntos: 2,
-        puntos: { g: 2, e: 0, p: 1 }, maxJugadores: 4, amarillasSuspension: 0
+        puntos: { g: 2, e: 0, p: 1 }, jugadoresCancha: 3, maxJugadores: 4, amarillasSuspension: 0
       },
       reglas: 'Reglas FIBA 3x3: 10 min o gana el primero que llegue a 21; canasta de 1 y de 2 puntos (fuera del arco); faltas de equipo 7.ª a 9.ª, 2 tiros libres, y desde la 10.ª, 2 tiros libres y posesión; si hay empate, gana el primero que anote 2 puntos en la prórroga.'
     },
@@ -150,7 +156,7 @@
       nombre: 'Voleibol', corto: 'Voleibol', familia: 'voleibol',
       config: {
         setsParaGanar: 2, puntosSet: 25, puntosDecisivo: 15, tmPorSet: 2,
-        puntos: { g: 3, e: 0, p: 0, g5: 2, p5: 1 }, maxJugadores: 14
+        puntos: { g: 3, e: 0, p: 0, g5: 2, p5: 1 }, jugadoresCancha: 6, maxJugadores: 14
       },
       reglas: 'Reglas FIVB: sets a 25 puntos y el set decisivo a 15, siempre ganando por 2; 2 tiempos muertos por equipo en cada set. Clasificación: partidos ganados y luego puntos (ganar sin llegar al set decisivo da 3; ganarlo en el decisivo da 2 al ganador y 1 al perdedor), relación de sets y relación de puntos. Por defecto, al mejor de 3 sets (la FIVB juega al mejor de 5).'
     }

@@ -10,7 +10,7 @@
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const plug = (n) => (nativo && Cap.Plugins ? Cap.Plugins[n] : null);
   const AppP = plug('App'), Share = plug('Share'), Haptics = plug('Haptics'), Despierto = plug('KeepAwake');
-  const VERSION = '1.2.0';
+  const VERSION = '1.3.0';
   const CLAVE = 'pitazo_arbitro_v1';
   const CADA = 15000; // consulta de lo oficial mientras hay un partido abierto
 
@@ -227,9 +227,12 @@
       }
     }
     h += `<button class="btn oro ancho" id="agregar" style="margin-top:8px">${ICO.mas} Agregar link de árbitro</button>
+      <p class="nota centro" style="margin:20px 0 6px">Tema de la pantalla (el claro se lee mejor al sol)</p>
+      <div class="fila">${window.Tema.OPCIONES.map(([k, n]) => `<button class="btn ${window.Tema.leer() === k ? 'oro' : ''}" data-tema-op="${k}" style="font-size:15px;padding:8px">${n}</button>`).join('')}</div>
       <p class="nota centro" style="margin-top:18px">Pitazo Árbitro ${VERSION}</p>`;
     $vista.innerHTML = h;
     $('#agregar').onclick = hojaAgregar;
+    $$('[data-tema-op]').forEach(b => { b.onclick = () => { window.Tema.fijar(b.dataset.temaOp); render(); }; });
     $$('[data-abrir]').forEach(b => { b.onclick = () => { const [tk, pid] = b.dataset.abrir.split('|'); ir({ vista: 'partido', token: tk, pid, pest: 'libreta' }); }; });
     $$('[data-quitar]').forEach(b => {
       b.onclick = () => {

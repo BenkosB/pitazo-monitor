@@ -300,6 +300,26 @@
   }
 
   // ---------- Línea de tiempo ----------
+  const ICO_CAMBIO = '<svg viewBox="0 0 24 24"><path d="M7 20V5M3 9l4-4 4 4" stroke="var(--verde)"/><path d="M17 4v15M13 15l4 4 4-4" stroke="var(--rojo)"/></svg>';
+  // Titulares y suplentes de los dos equipos, con el minuto de cada cambio. Vacío si no se eligieron.
+  function alineacionesHTML(ctx, p) {
+    const t = ctx.t, esc = ctx.esc;
+    const hay = (eq) => p.titulares && Array.isArray(p.titulares[eq]) && p.titulares[eq].length;
+    if (!hay(p.local) && !hay(p.visita)) return '';
+    const col = (eq) => {
+      const e = t.equipos.find(x => x.id === eq);
+      if (!e || !hay(eq)) return `<div><h3>${esc(ctx.nombreEq(eq))}</h3><p class="nota">Sin alineación.</p></div>`;
+      const tit = new Set(p.titulares[eq]), conv = p.convocados && Array.isArray(p.convocados[eq]) ? new Set(p.convocados[eq]) : null;
+      const min = (x) => per(t, x.tiempo || 1) + ' ' + Math.floor((x.seg || 0) / 60) + '′';
+      const marcas = (id) => p.eventos.filter(x => x.equipo === eq && x.tipo === 'cambio' && (x.jugador === id || x.sale === id)).map(x => (x.jugador === id ? '▲ ' : '▼ ') + min(x)).join(' ');
+      const li = (j) => `<li><b>${j.numero == null ? '·' : esc(j.numero)}</b><span>${esc(j.nombre)}${j.arquero ? ' (A)' : ''}</span><small>${esc(marcas(j.id))}</small></li>`;
+      const orden = (a, b) => (b.arquero - a.arquero) || ((a.numero == null ? 999 : a.numero) - (b.numero == null ? 999 : b.numero));
+      const js = (e.jugadores || []).slice().sort(orden);
+      const sup = js.filter(j => !tit.has(j.id) && (!conv || conv.has(j.id)));
+      return `<div><h3>${esc(e.nombre)}</h3><div class="paso-t">Titulares</div><ul>${js.filter(j => tit.has(j.id)).map(li).join('')}</ul>${sup.length ? `<div class="paso-t">Suplentes</div><ul>${sup.map(li).join('')}</ul>` : ''}</div>`;
+    };
+    return `<div class="tarjeta"><h2>Alineaciones</h2><div class="alin">${col(p.local)}${col(p.visita)}</div></div>`;
+  }
   function iconoEv(e) {
     if (e.tipo === 'gol' || e.tipo === 'autogol') return ICO.balon;
     if (e.tipo === 'canasta' || e.tipo === 'tejo') return `<b style="font-family:var(--disp);color:var(--naranja)">+${e.valor || 0}</b>`;
@@ -308,6 +328,7 @@
     if (e.tipo === 'roja') return '<span class="tarj r"></span>';
     if (e.tipo === 'tiempomuerto') return ICO.reloj;
     if (e.tipo === 'cambioarquero') return ICO.guante;
+    if (e.tipo === 'cambio') return ICO_CAMBIO;
     return '<b style="font-family:var(--disp)">F</b>';
   }
   function textoEv(ctx, e) {
@@ -323,6 +344,7 @@
       case 'azul': return `<b>Azul</b> ${nj(e.jugador)}${e.motivo === 'dobleamarilla' ? '<small>Doble amarilla</small>' : ''}`;
       case 'roja': return `<b>Roja</b> ${nj(e.jugador)}${e.motivo === 'dobleamarilla' ? '<small>Doble amarilla</small>' : ''}`;
       case 'tiempomuerto': return 'Tiempo muerto';
+      case 'cambio': return `<b>Cambio</b> entra ${nj(e.jugador)}<small>Sale ${nj(e.sale)}</small>`;
       case 'cambioarquero': return `Arquero: ${nj(e.jugador)}`;
       default: return esc(e.tipo);
     }
@@ -338,6 +360,6 @@
   }
 
   const api = { FASE, RANGO, nombreFase, per, ordenados, fechaTxt, detalleSets, num, resultadoAjedrez, tarjetaPartido, subtablas, tablasHTML,
-    resultadoWO3x3, textoWO, posicionesHTML, llaveHTML, ranking, iconoEv, textoEv, lineaTiempo, notaPuntos, nombreCriterio };
+    resultadoWO3x3, textoWO, posicionesHTML, llaveHTML, ranking, iconoEv, textoEv, lineaTiempo, notaPuntos, nombreCriterio, alineacionesHTML, ICO_CAMBIO };
   global.Vistas = api;
 })(window);

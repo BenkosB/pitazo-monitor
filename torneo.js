@@ -1115,7 +1115,74 @@
     return true;
   }
 
-  const api = { MAX_LLAVE, CRITERIOS, PLANTILLAS_DESEMPATE, desempateDe, puntoDecisivo, darWO, quitarWO, contarWO, ausenteWO, marcadorWO, retirarEquipo, reintegrarEquipo, cambiarAutor,
+  // ---------- Alineaciones y cambios ----------
+  // Jugadores en la cancha de un equipo, o null si no se eligieron titulares.
+  function enCancha(p, eq) {
+    const tit = p.titulares && p.titulares[eq];
+    if (!Array.isArray(tit) || !tit.length) return null;
+    const s = new Set(tit);
+    for (const e of p.eventos.slice().sort((a, b) => ((a.abs || 0) - (b.abs || 0)) || ((a.ts || 0) - (b.ts || 0)))) {
+      if (e.equipo !== eq) continue;
+      if (e.tipo === 'cambio') { s.delete(e.sale); if (e.jugador) s.add(e.jugador); } else if (e.tipo === 'roja' || e.tipo === 'azul') s.delete(e.jugador);
+    }
+    return s;
+  }
+  function cambiosHechos(p, eq) { return p.eventos.filter(e => e.tipo === 'cambio' && e.equipo === eq).length; }
+  // Quiénes pueden salir y quiénes pueden entrar ahora.
+  function opcionesCambio(t, p, eq) {
+    const e = t.equipos.find(x => x.id === eq), js = (e && e.jugadores) || [];
+    const conv = p.convocados && Array.isArray(p.convocados[eq]) ? new Set(p.convocados[eq]) : null;
+    const cancha = enCancha(p, eq), ev = p.eventos.filter(x => x.equipo === eq);
+    const fuera = new Set(ev.filter(x => x.tipo === 'roja' || x.tipo === 'azul').map(x => x.jugador));
+    const yaSalio = new Set(ev.filter(x => x.tipo === 'cambio').map(x => x.sale));
+    // Con azul, el puesto del que salió lo puede ocupar otro.
+    const azulSinCubrir = ev.filter(x => x.tipo === 'azul' && x.jugador && !ev.some(c => c.tipo === 'cambio' && c.sale === x.jugador && (c.ts || 0) >= (x.ts || 0))).map(x => x.jugador);
+    const roja = new Set(ev.filter(x => x.tipo === 'roja').map(x => x.jugador));
+    const ids = js.map(j => j.id).filter(id => !conv || conv.has(id));
+    return {
+      salen: ids.filter(id => (cancha ? cancha.has(id) : !fuera.has(id)) || (azulSinCubrir.indexOf(id) >= 0 && !roja.has(id))),
+      entran: ids.filter(id => !fuera.has(id) && (!cancha || !cancha.has(id)) && (t.config.reingreso !== false || !yaSalio.has(id)))
+    };
+  }
+
+  // ---------- Canchas y choques de horario ----------
+  function duracionPartido(t) {
+    const c = t.config, f = D.familia(t);
+    if (c.minutosBloque > 0) return c.minutosBloque;
+    if (f === 'voleibol' || f === 'ajedrez') return 60;
+    const per = c.periodos || 1, efectivo = f === 'baloncesto' || t.deporte === 'futsal' || t.deporte === 'microfutbol';
+    return Math.max(20, Math.round((per * (c.minutosTiempo || 20) * (efectivo ? 1.4 : 1) + (per > 1 ? 15 : 0)) / 5) * 5);
+  }
+  const limpiarLugar = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  // Partidos con hora que se cruzan: misma cancha o mismo equipo. Devuelve [{ a, b, tipo, equipo }].
+  function choques(t) {
+    const dur = duracionPartido(t) * 60000;
+    const ps = t.partidos.filter(p => p.estado === 'pendiente' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(p.fecha || ''))
+      .map(p => ({ p, h: new Date(p.fecha).getTime(), l: limpiarLugar(p.lugar) })).filter(x => !isNaN(x.h)).sort((a, b) => a.h - b.h);
+    const out = [];
+    for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length && ps[j].h - ps[i].h < dur; j++) {
+      const a = ps[i], b = ps[j];
+      const eq = [a.p.local, a.p.visita].find(e => e === b.p.local || e === b.p.visita);
+      if (eq) out.push({ a: a.p, b: b.p, tipo: 'equipo', equipo: eq });
+      else if (a.l && a.l === b.l) out.push({ a: a.p, b: b.p, tipo: 'cancha' });
+    }
+    return out;
+  }
+  // Pone fecha, hora y cancha a una lista de partidos, repartidos en una o varias canchas a la vez.
+  function programar(ps, dia, hora, minutos, canchas) {
+    const dd = (n) => String(n).padStart(2, '0'), k = Math.max(1, (canchas || []).length);
+    const ini = /^\d{2}:\d{2}$/.test(hora || '') ? new Date(dia + 'T' + hora) : null;
+    ps.forEach((p, i) => {
+      if (ini) {
+        const d = new Date(ini.getTime() + Math.floor(i / k) * minutos * 60000);
+        p.fecha = d.getFullYear() + '-' + dd(d.getMonth() + 1) + '-' + dd(d.getDate()) + 'T' + dd(d.getHours()) + ':' + dd(d.getMinutes());
+      } else p.fecha = dia;
+      if (canchas && canchas.length) p.lugar = canchas[i % k];
+      delete p.aplazado;
+    });
+  }
+
+  const api = { enCancha, cambiosHechos, opcionesCambio, duracionPartido, choques, programar, MAX_LLAVE, CRITERIOS, PLANTILLAS_DESEMPATE, desempateDe, puntoDecisivo, darWO, quitarWO, contarWO, ausenteWO, marcadorWO, retirarEquipo, reintegrarEquipo, cambiarAutor,
     uid, ELIM, configDefecto, normalizar, nuevoTorneo, nuevoPartido, generarFixture, fixtureVueltas, generarCalendario,
     nombresGrupos, sortearGrupos, marcador, setsDe, puntosVoley, otro, duracionTiempo, absoluto, faltasAcumuladas,
     tiemposMuertos, tmBaloncesto, ganador, perdedor, tabla, estadisticasJugadores, estadisticasEquipos, arqueroEnCancha,

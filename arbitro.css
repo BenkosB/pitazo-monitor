@@ -135,3 +135,10 @@ body.libreta #vista { overflow: hidden; padding: 0; display: flex; flex-directio
   body.libreta .mitad + .mitad { border-top: 0; border-left: 4px dashed var(--linea); }
 }
 .mitades { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+/* Tema claro: para el sol. La cabecera y el cronómetro siguen oscuros. */
+[data-tema=claro] { --fondo: #ffffff; --sup: #f1f3f7; --sup2: #dfe4ec; --linea: #aeb7c5; --texto: #0b1220; --suave: #46536a; --oro: #7d5500; --verde: #0a7342; --rojo: #c81f34; --azul: #1c5ccc; }
+[data-tema=claro] #top, [data-tema=claro] .reloj { --oro: #f2b705; --texto: #f3f5f7; --suave: #a9b3bf; --sup: #161a20; --sup2: #20262e; --linea: #2f3741; --verde: #2ec46b; color: var(--texto); }
+[data-tema=claro] .btn.oro { background: #f2b705; }
+[data-tema=claro] .ba.gol { background: #0a7342; color: #fff; }
+[data-tema=claro] .mk { box-shadow: 0 0 0 1px rgba(13, 20, 32, .35); }

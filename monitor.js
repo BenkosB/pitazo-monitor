@@ -6,7 +6,7 @@
   const T = window.Torneo, ES = window.Escudos, Nube = window.Nube, V = window.Vistas, DP = window.Deportes, TJ = window.Tarjeta, Envivo = window.Envivo, QR = window.qrcode;
   const Cap = window.Capacitor;
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
-  const VERSION = '2.12.0';
+  const VERSION = '3.0.0';
   const AppP = nativo && Cap.Plugins ? Cap.Plugins.App : null;
   const Share = nativo && Cap.Plugins ? Cap.Plugins.Share : null;
   const FS = nativo && Cap.Plugins ? Cap.Plugins.Filesystem : null;
@@ -303,7 +303,10 @@
   function cabecera(titulo, sub) {
     $title.textContent = titulo; $sub.textContent = sub || '';
     $back.hidden = nav.pila.length === 0;
-    $acc.innerHTML = t ? `<button class="icono" id="shr" aria-label="Compartir">${ICO.compartir}</button><button class="icono" id="cambiar" aria-label="Cambiar de torneo">${ICO.cambiar}</button>` : '';
+    const claro = document.documentElement.getAttribute('data-tema') === 'claro';
+    const bTema = `<button class="icono" id="tema" aria-label="${claro ? 'Usar tema oscuro' : 'Usar tema claro'}">${claro ? ICO_LUNA : ICO_SOL}</button>`;
+    $acc.innerHTML = bTema + (t ? `<button class="icono" id="shr" aria-label="Compartir">${ICO.compartir}</button><button class="icono" id="cambiar" aria-label="Cambiar de torneo">${ICO.cambiar}</button>` : '');
+    $('#tema').onclick = () => { window.Tema.fijar(claro ? 'oscuro' : 'claro'); render(); };
     if ($('#cambiar')) $('#cambiar').onclick = () => { codigo = null; t = null; clearTimeout(tPoll); escribirLS('pitazo_monitor_ultimo', null); try { history.replaceState(null, '', '#'); } catch (e) { /* nada */ } render(); };
     if ($('#shr')) $('#shr').onclick = compartir;
   }
@@ -369,6 +372,8 @@
   }
 
   // ---------- Código ----------
+  const ICO_SOL = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+  const ICO_LUNA = '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>';
   function vistaCodigo() {
     const l = leerLS('pitazo_monitor_codigos', []);
     $view.innerHTML = `
@@ -683,6 +688,7 @@
       h += `<div class="tabla-wrap" style="margin-bottom:12px"><table class="t"><tbody>${ft ? fila('Moñonas', ft[0].monona, ft[1].monona) + fila('Embocinadas', ft[0].embocinada, ft[1].embocinada) + fila('Mechas', ft[0].mecha, ft[1].mecha) + fila('Manos', ft[0].mano, ft[1].mano) : ''}${f !== 'voleibol' && f !== 'tejo' ? fila('Faltas', a.f, b.f) : ''}${f !== 'baloncesto' && f !== 'tejo' ? fila('Amarillas', a.a, b.a) + (t.config.tarjetaAzul || a.z || b.z ? fila('Azules', a.z, b.z) : '') + fila('Rojas', a.r, b.r) : ''}${f !== 'tejo' && (f !== 'voleibol' || t.config.tmPorSet > 0) ? fila('Tiempos muertos', a.tm, b.tm) : ''}</tbody></table></div>
         <div class="seccion">Jugadas</div><div class="tarjeta" style="padding:4px 10px">${lineaTiempo(p)}</div>`;
     }
+    h += V.alineacionesHTML({ t, esc, nombreEq }, p);
     const tr = p.transmision || (p.estado === 'envivo' && t.transmision);
     if (tr) h = `<button class="btn rojo-vivo ancho" id="verTr" style="margin-bottom:12px">${ICO.vivo} Ver la transmisión en ${esc(Envivo.nombre(tr.plataforma))}</button>` + h;
     $view.innerHTML = h;
