@@ -125,7 +125,7 @@
 
   // ---------- Monitor en vivo (publicación en el servidor) ----------
   const MONITOR_URL = 'https://benkosb.github.io/pitazo-monitor/';
-  const VERSION = '2.9.3';
+  const VERSION = '2.10.0';
   const Nube = window.Nube;
   let tPub = null, pubEnCurso = false, pubPendiente = false;
   const estadoPub = { ok: null, txt: '', hora: 0 };
@@ -732,6 +732,7 @@
   }
   // ---------- Links para árbitros y delegados ----------
   const urlArbitro = (tk) => MONITOR_URL + 'planillar.html#' + tk;
+  const urlConsulta = (tk) => MONITOR_URL + 'arbitro.html#' + tk;
   const urlInscribir = (tk) => MONITOR_URL + 'inscribir.html#' + tk;
   const vigente = (l) => l && new Date(l.expira).getTime() > Date.now();
   const linksActivos = (t) => ((t && t.links) || []).filter(vigente);
@@ -760,7 +761,10 @@
 
   function textoLinkArbitro(t, l) {
     const ps = (l.partidos || []).map(partido).filter(Boolean).map(p => '• ' + nombreEq(p.local) + ' vs ' + nombreEq(p.visita)).join('\n');
-    return `${l.nombre ? 'Hola ' + l.nombre + '. ' : ''}Link para planillar en «${t.nombre}» (vence ${venceTxt(l)}):\n${ps}\n\n${urlArbitro(l.token)}\n\nÁbrelo en el celular: no hay que instalar nada. Lo que registres se ve en vivo en el monitor.\n\nSi eres el árbitro y usas la app Pitazo Árbitro, pega este link en ella: ahí llevas tu propia libreta y la comparas con lo oficial.`;
+    if (l.tipo === 'consulta') {
+      return `${l.nombre ? 'Hola ' + l.nombre + '. ' : ''}Tu libreta de árbitro para «${t.nombre}» (vence ${venceTxt(l)}):\n${ps}\n\n${urlConsulta(l.token)}\n\nSi tienes la app Pitazo Árbitro, pega este link en ella. Si no, ábrelo en el celular: no hay que instalar nada. Ahí llevas tu libreta, tu cronómetro y ves en vivo lo que anota el coordinador.`;
+    }
+    return `${l.nombre ? 'Hola ' + l.nombre + '. ' : ''}Link para planillar en «${t.nombre}» (vence ${venceTxt(l)}):\n${ps}\n\n${urlArbitro(l.token)}\n\nÁbrelo en el celular: no hay que instalar nada. Lo que registres es lo oficial y se ve en vivo en el monitor.`;
   }
 
   function hojaLinkArbitro(pre) {
@@ -768,16 +772,21 @@
     const lista = V.ordenados(t).filter(p => p.estado !== 'finalizado');
     if (!lista.length) { toast('No hay partidos por jugar.'); return; }
     const sel = new Set(pre || []);
-    let horas = 24;
+    let horas = 24, modo = 'consulta';
     const fila = (p) => `<label class="chk"><input type="checkbox" data-p="${esc(p.id)}" ${sel.has(p.id) ? 'checked' : ''}><span><b>${esc(nombreEq(p.local))} vs ${esc(nombreEq(p.visita))}</b><small>${esc(V.nombreFase(p))}${linkDePartido(t, p.id) ? ' · ya tiene link' : ''}</small></span></label>`;
     abrirHoja(`<h3>Link para el árbitro</h3>
-      <p class="nota" style="margin:0 0 8px">El árbitro o planillero abre el link en su celular y registra el partido en vivo. Mientras el link esté activo, ese partido se maneja desde su celular.</p>
+      <div class="paso-t">¿Para qué es el link?</div>
+      <div class="lista-chk modos-link">
+        <label class="chk"><input type="radio" name="lkModo" value="consulta" checked><span><b>Libreta del árbitro</b><small>Para la app Pitazo Árbitro. Ve lo oficial y lleva sus anotaciones; el partido lo sigues anotando tú (o tu coordinador) en Pitazo.</small></span></label>
+        <label class="chk"><input type="radio" name="lkModo" value="arbitro"><span><b>Planillar el partido</b><small>Quien tenga el link anota lo oficial desde su celular. Mientras esté activo, ese partido no se anota desde tu Pitazo.</small></span></label>
+      </div>
       <label class="campo">Nombre del árbitro (opcional)<input id="lkNom" maxlength="40" placeholder="Ej.: Sebastián"></label>
       <div class="paso-t">Vence en</div><div class="chips">${[[6, '6 horas'], [24, '1 día'], [72, '3 días'], [168, '1 semana']].map(([h, x]) => `<button class="chip ${h === horas ? 'on' : ''}" data-h="${h}">${x}</button>`).join('')}</div>
       <div class="paso-t">Partidos</div><div class="lista-chk">${lista.map(fila).join('')}</div>
       <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn naranja" data-si>Crear link</button></div>`, (pn) => {
       pn.querySelector('[data-no]').onclick = cerrarHoja;
       $$('[data-h]', pn).forEach(b => { b.onclick = () => { horas = +b.dataset.h; $$('[data-h]', pn).forEach(x => x.classList.toggle('on', x === b)); }; });
+      $$('[name=lkModo]', pn).forEach(r => { r.onchange = () => { modo = r.value; }; });
       pn.querySelector('[data-si]').onclick = async (ev) => {
         const ids = $$('[data-p]', pn).filter(c => c.checked).map(c => c.dataset.p);
         if (!ids.length) { toast('Elige al menos un partido.'); return; }
@@ -786,12 +795,12 @@
         cerrarHoja();
         if (!(await asegurarMonitor(t))) return;
         try {
-          const r = await Nube.linkCrear(t.monitor.codigo, t.monitor.secreto, 'arbitro', ids, null, horas, nombre);
-          const l = { token: r.token, tipo: 'arbitro', partidos: ids, equipo: null, nombre: nombre, expira: r.expira };
+          const r = await Nube.linkCrear(t.monitor.codigo, t.monitor.secreto, modo, ids, null, horas, nombre);
+          const l = { token: r.token, tipo: modo, partidos: ids, equipo: null, nombre: nombre, expira: r.expira };
           t.links = linksActivos(t).concat([l]);
           await publicarAntes(t);
           guardar(true, true); render(); programarRecoger(4000);
-          compartirTexto('Link del árbitro', textoLinkArbitro(t, l));
+          compartirTexto(modo === 'consulta' ? 'Libreta del árbitro' : 'Link para planillar', textoLinkArbitro(t, l));
         } catch (e) { toast('No se pudo crear el link: ' + e.message, 6000); }
       };
     });
@@ -1073,7 +1082,7 @@
     clearTimeout(tRecoger);
     const t = torneo();
     if (LINK || !t || !t.monitor || !t.monitor.activo || !Nube) return;
-    tRecoger = setTimeout(() => recoger(), ms != null ? ms : (linksActivos(t).length ? 6000 : 90000));
+    tRecoger = setTimeout(() => recoger(), ms != null ? ms : (linksActivos(t).some(l => l.tipo !== 'consulta') ? 6000 : 90000));
   }
 
   async function recoger(silencioso) {
@@ -3500,7 +3509,7 @@
         <p class="nota" style="margin:0 0 10px">Cada administrador recibe su propio código para abrir este mismo torneo desde internet o desde Pitazo en otro celular. Todos ven y editan el mismo contenido, y puedes quitarle el acceso a uno sin afectar a los demás.</p>
         ${t.monitor && t.monitor.activo ? `<div id="listaAdmins">${htmlAdmins(t)}</div>` : ''}
         <button class="btn naranja ancho" id="admNuevo" style="margin-top:10px">${ICO.mas} Agregar administrador</button></div>`}
-      ${linksActivos(t).length ? `<div class="tarjeta"><h2>Links activos</h2>${linksActivos(t).map(l => `<div class="fila-link"><div style="flex:1"><b>${l.tipo === 'arbitro' ? 'Árbitro' + (l.nombre ? ': ' + esc(l.nombre) : '') : l.tipo === 'delegado' ? esc(l.nombre) + ': ' + esc(nombreEq(l.equipo)) : 'Inscripción: ' + esc(nombreEq(l.equipo))}</b><div class="nota" style="margin:0">${l.tipo === 'arbitro' ? (l.partidos || []).length + ' partido' + ((l.partidos || []).length === 1 ? '' : 's') + ' · ' : ''}vence ${esc(venceTxt(l))}</div></div><button class="mini" data-lks="${esc(l.token)}" aria-label="Compartir">${ICO.compartir}</button><button class="mini" data-lkq="${esc(l.token)}" aria-label="Desactivar">${ICO.borrar}</button></div>`).join('')}</div>` : ''}
+      ${linksActivos(t).length ? `<div class="tarjeta"><h2>Links activos</h2>${linksActivos(t).map(l => `<div class="fila-link"><div style="flex:1"><b>${l.tipo === 'arbitro' || l.tipo === 'consulta' ? (l.tipo === 'consulta' ? 'Libreta del árbitro' : 'Planillar') + (l.nombre ? ': ' + esc(l.nombre) : '') : l.tipo === 'delegado' ? esc(l.nombre) + ': ' + esc(nombreEq(l.equipo)) : 'Inscripción: ' + esc(nombreEq(l.equipo))}</b><div class="nota" style="margin:0">${l.tipo === 'arbitro' || l.tipo === 'consulta' ? (l.partidos || []).length + ' partido' + ((l.partidos || []).length === 1 ? '' : 's') + ' · ' : ''}vence ${esc(venceTxt(l))}</div></div><button class="mini" data-lks="${esc(l.token)}" aria-label="Compartir">${ICO.compartir}</button><button class="mini" data-lkq="${esc(l.token)}" aria-label="Desactivar">${ICO.borrar}</button></div>`).join('')}</div>` : ''}
       <div class="tarjeta"><h2>Respaldo</h2>
         <p class="nota" style="margin:0 0 10px">Guarda una copia del torneo (por WhatsApp, Drive o correo) para no perderlo si cambias de celular.</p>
         <div class="fila-btns"><button class="btn" id="exp">Exportar</button><button class="btn suave" id="imp">Importar</button></div>
@@ -3572,7 +3581,7 @@
       toast('El torneo ya no se publica.');
     };
     $('#imp').onclick = () => $('#respaldo').click();
-    $$('[data-lks]').forEach(b => { b.onclick = () => { const l = linksActivos(t).find(x => x.token === b.dataset.lks); if (!l) return; if (l.tipo === 'arbitro') compartirTexto('Link del árbitro', textoLinkArbitro(t, l)); else { const e = equipo(l.equipo); if (e) { if (l.tipo === 'delegado') compartirTexto('Link del delegado de ' + e.nombre, textoLinkDelegado(t, e, l)); else hojaLinkInscripcion(e); } } }; });
+    $$('[data-lks]').forEach(b => { b.onclick = () => { const l = linksActivos(t).find(x => x.token === b.dataset.lks); if (!l) return; if (l.tipo === 'arbitro' || l.tipo === 'consulta') compartirTexto(l.tipo === 'consulta' ? 'Libreta del árbitro' : 'Link para planillar', textoLinkArbitro(t, l)); else { const e = equipo(l.equipo); if (e) { if (l.tipo === 'delegado') compartirTexto('Link del delegado de ' + e.nombre, textoLinkDelegado(t, e, l)); else hojaLinkInscripcion(e); } } }; });
     $$('[data-lkq]').forEach(b => { b.onclick = async () => { const l = linksActivos(t).find(x => x.token === b.dataset.lkq); if (!l) return; if (await confirmar('El link dejará de funcionar.', 'Desactivar', true) && await quitarLink(t, l)) { render(); toast('Link desactivado.'); } }; });
     $('#nuevoT').onclick = () => abrir({ tipo: 'nuevo' });
     $$('[data-t]').forEach(b => { b.onclick = () => { db.actual = b.dataset.t; guardar(); programarSinc(500); ir('inicio'); }; });
