@@ -10,7 +10,7 @@
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const plug = (n) => (nativo && Cap.Plugins ? Cap.Plugins[n] : null);
   const AppP = plug('App'), Share = plug('Share'), Haptics = plug('Haptics'), Despierto = plug('KeepAwake');
-  const VERSION = '1.3.1';
+  const VERSION = '1.3.2';
   const CLAVE = 'pitazo_arbitro_v1';
   const CADA = 15000; // consulta de lo oficial mientras hay un partido abierto
 

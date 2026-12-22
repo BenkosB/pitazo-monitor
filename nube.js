@@ -26,6 +26,23 @@
     return /^[A-Z2-9]{3}-[A-Z2-9]{3}$/.test(c) ? c : null;
   }
 
+  // Lo que llega de internet no es de fiar: los números, reglas e identificadores nunca llevan < > " ' `.
+  // Los textos libres (nombres, lugares, noticias…) no se tocan aquí: las pantallas los escapan.
+  const SIN_HTML = /^(id|local|visita|equipo|jugador|asistencia|sale|mvp|partido|grupo|jornada|valor|tiempo|seg|abs|min|numero|periodo|penales|marcador|reloj|orden|pos)$/;
+  const malo = /[<>"'`]/g;
+  function limpiar(o, estricto) {
+    if (typeof o === 'string') return estricto ? o.replace(malo, '') : o;
+    if (Array.isArray(o)) return o.map(x => limpiar(x, estricto));
+    if (!o || typeof o !== 'object') return o;
+    const n = {};
+    for (const k of Object.keys(o)) {
+      const c = k.replace(malo, '');
+      if (c === '__proto__') continue;
+      n[c] = limpiar(o[k], k === 'canchas' ? false : estricto || k === 'config' || SIN_HTML.test(k));
+    }
+    return n;
+  }
+
   let orgId = null;
   async function rpc(fn, cuerpo, ms) {
     const ctl = new AbortController();
@@ -54,7 +71,7 @@
         if (/clave incorrecta/.test(msg)) err.clave = true;
         throw err;
       }
-      return await r.json();
+      return limpiar(await r.json(), false);
     } catch (e) {
       if (e.name === 'AbortError') throw new Error('Sin respuesta del servidor (¿hay internet?).');
       if (e instanceof TypeError) throw new Error('Sin conexión a internet.');
@@ -69,7 +86,7 @@
   }
 
   const api = {
-    nuevoCodigo, nuevoSecreto, normalizarCodigo, normalizarClave,
+    nuevoCodigo, nuevoSecreto, normalizarCodigo, normalizarClave, limpiar,
     // base: versión del servidor que conoce este dispositivo; si otro publicó después, responde { conflicto, datos }.
     publicar: (codigo, secreto, datos, escudos, base) => rpc('pitazo_publicar', { p_codigo: codigo, p_secreto: secreto, p_datos: datos, p_escudos: escudos, p_base: base == null ? null : base, p_org: orgId }, 30000),
     // Administradores: cada uno con su código personal.

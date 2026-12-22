@@ -37,7 +37,7 @@
       <tr><td>Cuerpo técnico y árbitros</td><td>Nombre y función en el partido</td><td>Llenar la planilla oficial</td></tr>
       <tr><td>Delegado del equipo</td><td>Nombre y celular</td><td>Que el organizador lo contacte sobre su equipo</td></tr>
       <tr><td>Quien usa las apps</td><td>Un número de instalación al azar, versión, tipo de aparato, fechas de uso y código del torneo</td><td>Saber cuántas instalaciones hay y qué versión usan</td></tr>
-      <tr><td>Quien se conecta al servidor</td><td>Dirección IP, por poco tiempo</td><td>Frenar intentos abusivos de adivinar códigos</td></tr>
+      <tr><td>Quien se conecta al servidor</td><td>Una huella cifrada de la dirección IP, por 2 a 3 días. La IP misma no se guarda en Pitazo; Supabase la conserva un tiempo en sus registros técnicos</td><td>Frenar intentos abusivos de adivinar códigos</td></tr>
     </tbody>
   </table></div>
   <p>Pitazo no pide la ubicación, los contactos ni el número de documento.</p>
@@ -57,6 +57,7 @@
   <ul>
     <li><b>Supabase</b> guarda la base de datos en servidores de Estados Unidos.</li>
     <li><b>GitHub</b> aloja las páginas web y recibe los datos técnicos de cada visita, como la dirección IP.</li>
+    <li><b>Google Firebase</b> entrega los avisos de gol e inicio de partido. Si los activas en Pitazo Monitor, Firebase asigna un identificador a tu celular y guarda qué torneos sigues. Pitazo no guarda esa lista. Puedes quitar los avisos cuando quieras.</li>
     <li><b>Google Gemini</b> recibe la foto de una planilla solo cuando el organizador pide leerla, con su propia clave.</li>
     <li><b>YouTube, Facebook, TikTok e Instagram</b> aplican sus propias reglas cuando ves o abres una transmisión. Lo mismo hacen los medios cuyas noticias aparecen.</li>
   </ul>

@@ -6,7 +6,7 @@
   const T = window.Torneo, ES = window.Escudos, Nube = window.Nube, V = window.Vistas, DP = window.Deportes, TJ = window.Tarjeta, Envivo = window.Envivo, QR = window.qrcode;
   const Cap = window.Capacitor;
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
-  const VERSION = '3.1.0';
+  const VERSION = '3.2.1';
   const AppP = nativo && Cap.Plugins ? Cap.Plugins.App : null;
   const Share = nativo && Cap.Plugins ? Cap.Plugins.Share : null;
   const FS = nativo && Cap.Plugins ? Cap.Plugins.Filesystem : null;
@@ -25,6 +25,7 @@
     compartir: '<svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
     vivo: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>',
     noticia: '<svg viewBox="0 0 24 24"><path d="M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4"/></svg>',
+    campana: '<svg viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg>',
     abrir: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>'
   };
   const FASE = V.FASE, RANGO = V.RANGO;
@@ -214,6 +215,10 @@
         if (needEscudos()) aplicar(await pedir(0, true)); // cambiaron las fotos de escudo
         if (primera) recordar(codigo, t.nombre);
         contarVista();
+        if (partidoAviso && partidoAviso.c === codigo) {
+          const a = partidoAviso; partidoAviso = null;
+          if (t.partidos.some(p => p.id === a.partido)) nav.pila = [{ tipo: 'partido', id: a.partido }];
+        }
         if (cambio || primera) render();
       }
     } catch (e) {
@@ -275,6 +280,7 @@
     escribirLS('pitazo_monitor_ultimo', c);
   }
   function olvidar(c) {
+    if (window.Avisos.disponible && window.Avisos.activo(c)) window.Avisos.desactivar(c).catch(() => { /* sin conexión */ });
     escribirLS('pitazo_monitor_codigos', leerLS('pitazo_monitor_codigos', []).filter(x => x.c !== c));
     if (leerLS('pitazo_monitor_ultimo', null) === c) escribirLS('pitazo_monitor_ultimo', null);
   }
@@ -470,6 +476,29 @@
     return 'Fase final · ' + FASE[pend[0].fase];
   }
 
+  // Avisos de gol e inicio de partido: solo en la app instalada.
+  function tarjetaAvisos() {
+    if (!window.Avisos.disponible || T.campeon(t)) return '';
+    const si = window.Avisos.activo(codigo);
+    const que = fam() === 'goles' ? 'los goles y el inicio de cada partido' : 'el inicio de cada partido';
+    return `<div class="tarjeta"><b>${si ? 'Avisos activados' : '¿Quieres que te avise?'}</b>
+      <p class="nota" style="margin:2px 0 10px">${si ? 'Este celular recibe' : 'Recibe en este celular'} ${que} de este torneo, aunque la app esté cerrada.</p>
+      <button class="btn ${si ? 'suave' : ''} ancho" id="bAvisos">${ICO.campana} ${si ? 'Quitar avisos' : 'Activar avisos'}</button></div>`;
+  }
+  function enlazarAvisos() {
+    const b = $('#bAvisos'); if (!b) return;
+    b.onclick = async () => {
+      const c = codigo;
+      b.disabled = true;
+      try {
+        if (window.Avisos.activo(c)) { await window.Avisos.desactivar(c); toast('Ya no recibirás avisos de este torneo.'); }
+        else if (await window.Avisos.activar(c) === 'ok') toast('Listo: te avisaremos en este celular.');
+        else toast('Android tiene bloqueadas las notificaciones de Pitazo Monitor. Actívalas en los ajustes del celular.');
+      } catch (e) { toast('No se pudo cambiar. Revisa tu internet e intenta de nuevo.'); }
+      if (codigo === c && t && !nav.pila.length && nav.tab === 'inicio') render(); else b.disabled = false;
+    };
+  }
+
   function vistaInicio() {
     cabecera(t.nombre, 'Código ' + codigo);
     const ord = ordenados();
@@ -486,6 +515,7 @@
       <div class="cifras"><div><b>${t.equipos.length}</b><span>${DP.etiquetas(t).varios}</span></div>
       <div><b>${t.partidos.filter(p => p.estado === 'finalizado').length}/${t.partidos.length}</b><span>partidos</span></div>
       <div><b>${String(goles).replace('.5', '½')}</b><span>${fam() === 'goles' ? 'goles' : fam() === 'voleibol' ? (t.deporte === 'voleibol' || t.config.marcaSets === 'juegos' ? 'sets' : 'juegos') : fam() === 'ajedrez' ? 'puntos jugados' : 'puntos'}</span></div></div></div>`;
+    h += tarjetaAvisos();
     if (prox.length) h += `<div class="seccion">Próximos partidos</div>` + prox.map(tarjetaPartido).join('');
     if (ult.length) h += `<div class="seccion">Últimos resultados</div>` + ult.map(tarjetaPartido).join('');
     if (t.partidos.some(p => p.fase === 'liga')) {
@@ -497,6 +527,7 @@
       if (js.length) h += `<div class="tarjeta" style="margin-top:12px;display:flex;gap:12px;align-items:center">${escudo(js[0].eq, 40)}<div style="flex:1"><div class="paso-t">${k === 'goles' ? 'Goleador' : k === 'puntos' ? 'Máximo anotador' : 'Más veces figura'}</div><b>${esc(nombreJug(js[0].id))}</b><div class="nota" style="margin:0">${esc(nombreEq(js[0].eq))}</div></div><div class="goles" style="font-size:48px;color:var(--naranja);text-shadow:none">${js[0][k]}</div></div>`;
     } else if (!t.partidos.length) h += '<div class="vacio-msg"><strong>Aún no hay calendario</strong>El organizador todavía no ha programado los partidos.</div>';
     $view.innerHTML = h;
+    enlazarAvisos();
     enlazarVer();
   }
 
@@ -613,7 +644,7 @@
       else {
         if (Date.now() - c.hora > 10 * 60000) cargarNoticias(subNot);
         if (c.error) h += `<p class="nota" style="color:var(--rojo)">${esc(c.error)}</p>`;
-        h += (c.lista || []).map(n => `<a class="tarjeta nota-medio" href="${esc(n.enlace)}" target="_blank" rel="noopener noreferrer">
+        h += (c.lista || []).filter(n => /^https:\/\//i.test(n.enlace || '')).map(n => `<a class="tarjeta nota-medio" href="${esc(n.enlace)}" target="_blank" rel="noopener noreferrer">
           ${n.imagen && /^https:\/\//.test(n.imagen) ? `<img src="${esc(n.imagen)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}
           <div class="nm-txt"><b>${esc(n.titulo)}</b>${n.resumen ? `<p>${esc(n.resumen)}</p>` : ''}<span>${esc(n.medio || '')} · ${esc(haceTxt(Date.parse(n.publicada)))}</span></div></a>`).join('') ||
           '<div class="vacio-msg"><strong>Sin noticias por ahora</strong>Vuelve en un rato: se actualizan cada media hora.</div>';
@@ -818,6 +849,13 @@
   // ---------- Arranque ----------
   if (AppP) AppP.addListener('backButton', () => { if (!atras()) AppP.exitApp(); });
   setInterval(pintarEstado, 5000);
+
+  // Al tocar un aviso se abre su torneo y, si ya cargó, el partido.
+  let partidoAviso = null;
+  window.Avisos.iniciar((c, partido) => {
+    if (c === codigo && t) { if (t.partidos.some(p => p.id === partido)) { nav.pila = []; abrir({ tipo: 'partido', id: partido }); } consultar(false); return; }
+    partidoAviso = { c, partido }; seguir(c);
+  }, toast);
 
   const desdeEnlace = Nube.normalizarCodigo((location.hash || '').slice(1));
   const ultimo = leerLS('pitazo_monitor_ultimo', null);

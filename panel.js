@@ -65,7 +65,11 @@
     const q = filtro.toLowerCase();
     const orgs = (d.organizadores || []).filter(o => !q || [o.nombre, o.municipio, o.institucion, o.correo, o.celular].join(' ').toLowerCase().indexOf(q) >= 0);
     const tors = (d.torneos || []).filter(t => !q || [t.nombre, t.codigo, t.dueno, nombreDep(t.deporte), (t.admins || []).join(' ')].join(' ').toLowerCase().indexOf(q) >= 0);
+    const QUE = { 'codigo-inexistente': 'Probaron muchos códigos de torneo que no existen', 'codigo-admin': 'Probaron muchos códigos de administrador equivocados', 'crear-torneo': 'Crearon muchos torneos seguidos', 'crear-org': 'Crearon muchos perfiles seguidos', inscribir: 'Enviaron muchas inscripciones seguidas', 'nuevo-dispositivo': 'Aparecieron muchos dispositivos nuevos de golpe' };
+    const alertas = (d.alertas || []).map(a => `${QUE[a.accion] || a.accion} (${a.conexiones} ${a.conexiones === 1 ? 'vez' : 'veces'}, ${hace(a.ultima)}). Se bloqueó.`);
+    if (r.db_mb > 350) alertas.push('La base de datos va en ' + r.db_mb + ' MB de 500. A los 420 MB se dejan de aceptar fotos y torneos nuevos.');
     $('#view').innerHTML = `
+      <div class="tarjeta"${alertas.length ? ' style="border-color:var(--rojo)"' : ''}><h2>Alertas de 48 horas</h2>${alertas.length ? `<ul style="margin:0;padding-left:18px">${alertas.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : '<p class="nota" style="margin:0">Nada raro.</p>'}</div>
       <div class="kpis">
         ${kpi(r.organizadores, 'Organizadores registrados', r.organizadores_30d + ' activos en 30 días')}
         ${kpi(r.torneos, 'Torneos publicados', r.torneos_7d + ' con cambios en 7 días · límite ' + r.limite_torneos)}
