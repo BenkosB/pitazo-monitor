@@ -352,7 +352,7 @@
       linea(colN[2], y0 + rh2, colN[2], y0 + rh2 * 3);
       txt('S. INICIAL', colN[2] + 4, y0 + rh2 * 1.5); txt('1   O   2', colN[5] + 2, y0 + rh2 * 1.5, { peso: 400 });
       txt('FICHA', L + 16, y0 + rh2 * 2.5, { al: 'center' }); txt('NOMBRE DEL JUGADOR', (L + 32 + colN[2]) / 2, y0 + rh2 * 2.5, { al: 'center' });
-      [['N°', 2, 3], ['GOL', 3, 4], ['T. A.', 4, 5], ['T. R.', 5, 6]].forEach(([s, a, b]) => { txt(s, (colN[a] + colN[b]) / 2, y0 + rh2 * 2.5, { al: 'center' }); });
+      [['N°', 2, 3], ['GOL', 3, 4], ['T. A.', 4, 5], [t.config.tarjetaAzul ? 'AZUL/T.R.' : 'T. R.', 5, 6]].forEach(([s, a, b]) => { txt(s, (colN[a] + colN[b]) / 2, y0 + rh2 * 2.5, { al: 'center' }); });
       for (const k of [3, 4, 5]) linea(colN[k], y0 + rh2 * 2, colN[k], y0 + rh2 * 3);
       // faltas acumulativas por tiempo (prórrogas cuentan con el segundo tiempo)
       const faltas = [1, 2].map(tp => p.eventos.filter(ev => ev.tipo === 'falta' && ev.equipo === eqId && (tp === 1 ? ev.tiempo === 1 : ev.tiempo >= 2)).length);
@@ -382,12 +382,12 @@
         const ry = yJ + rh2 * (i + 0.5);
         const evs = p.eventos.filter(ev => ev.jugador === j.id && ev.equipo === eqId);
         const goles = evs.filter(ev => ev.tipo === 'gol').length;
-        const ama = evs.find(ev => ev.tipo === 'amarilla'), roj = evs.find(ev => ev.tipo === 'roja');
+        const ama = evs.find(ev => ev.tipo === 'amarilla'), roj = evs.find(ev => ev.tipo === 'roja'), azu = roj ? null : evs.find(ev => ev.tipo === 'azul');
         dato(j.nombre + (j.arquero ? ' (A)' : ''), L + 36, ry, colN[2] - L - 40);
         dato(j.numero == null ? '' : j.numero, (colN[2] + colN[3]) / 2 - 4, ry);
         if (goles) txt(goles, (colN[3] + colN[4]) / 2, ry, { al: 'center', color: '#0b2a8a', tam: 8 });
         txt(ama ? mmss(ama.seg) : ':', (colN[4] + colN[5]) / 2, ry, { al: 'center', color: ama ? '#a07800' : '#999', peso: ama ? 700 : 400 });
-        txt(roj ? mmss(roj.seg) : ':', (colN[5] + colN[6]) / 2, ry, { al: 'center', color: roj ? '#c0101a' : '#999', peso: roj ? 700 : 400 });
+        txt(roj ? mmss(roj.seg) : azu ? 'AZ ' + mmss(azu.seg) : ':', (colN[5] + colN[6]) / 2, ry, { al: 'center', color: roj ? '#c0101a' : azu ? '#1257c9' : '#999', peso: roj || azu ? 700 : 400 });
       });
       // marcador acumulado: número de quien hizo cada gol del equipo (AG = autogol del rival)
       const goles = p.eventos.filter(ev => (ev.tipo === 'gol' && ev.equipo === eqId) || (ev.tipo === 'autogol' && ev.equipo !== eqId && (ev.equipo === p.local || ev.equipo === p.visita)))

@@ -17,7 +17,10 @@
     rondas: 5,                // suizo: número de rondas
     participante: 'equipo',   // equipo | pareja | jugador
     amarillasSuspension: 3,   // cada N amarillas acumuladas = 1 fecha
-    fechasRoja: 1
+    fechasRoja: 1,
+    tarjetaAzul: false,       // azul: sale del partido y lo puede reemplazar otro (fútbol de salón)
+    azulesSuspension: 2,      // cada N azules acumuladas = 1 fecha
+    desempate: null           // null = orden de siempre; ver PLANTILLAS_DESEMPATE en torneo.js
   };
 
   const GOLES = {
@@ -65,9 +68,9 @@
       nombre: 'Microfútbol / fútbol de salón', corto: 'Microfútbol', familia: 'goles',
       config: Object.assign({}, GOLES, {
         minutosTiempo: 20, minutosProrroga: 5, relojDescendente: true,
-        faltasSinCastigo: 5, tmPorPeriodo: 1, minutosInferioridad: 0, maxJugadores: 14
+        faltasSinCastigo: 5, tmPorPeriodo: 1, minutosInferioridad: 0, maxJugadores: 14, tarjetaAzul: true
       }),
-      reglas: 'Reglas de fútbol de salón AMF (Fecolfutsalón, 2016): 40 min de juego efectivo en 2 tiempos y, desde la 6.ª falta acumulable del equipo, tiro castigo sin barrera. Revisa el tiempo muerto y las demás reglas de tu liga.'
+      reglas: 'Reglas de fútbol de salón AMF (Fecolfutsalón, 2016): 40 min de juego efectivo en 2 tiempos y, desde la 6.ª falta acumulable del equipo, tiro castigo sin barrera. Tarjeta azul como en los Juegos Intercolegiados 2026 de Mindeporte: dos amarillas en un partido equivalen a una azul, y dos azules acumuladas son una fecha. Revisa el tiempo muerto y las demás reglas de tu liga.'
     },
     baloncesto: {
       nombre: 'Baloncesto 5x5', corto: 'Baloncesto', familia: 'baloncesto',
@@ -102,19 +105,19 @@
       nombre: 'Bádminton', corto: 'Bádminton', familia: 'voleibol', icono: 'raqueta',
       modalidades: ['jugador', 'pareja'],
       config: {
-        setsParaGanar: 2, puntosSet: 21, puntosDecisivo: 21, tope: 30, tmPorSet: 0, participante: 'jugador',
+        setsParaGanar: 2, puntosSet: 15, puntosDecisivo: 15, tope: 21, tmPorSet: 0, participante: 'jugador',
         puntos: { g: 2, e: 0, p: 1, g5: 2, p5: 1 }, maxJugadores: 2, amarillasSuspension: 0
       },
-      reglas: 'Reglas BWF: al mejor de 3 juegos a 21 puntos; desde 20-20 se gana por 2 de diferencia y en 29-29 el punto 30 decide. Clasificación: 2 puntos por ganar y 1 por perder.'
+      reglas: 'Reglas BWF desde el 4 de enero de 2027: al mejor de 3 juegos a 15 puntos; desde 14-14 se gana por 2 de diferencia y en 20-20 el punto 21 decide. En Ajustes puedes volver al sistema de 21 puntos. Clasificación: 2 puntos por ganar y 1 por perder.'
     },
     padel: {
       nombre: 'Pádel', corto: 'Pádel', familia: 'voleibol', icono: 'raqueta', marcaSets: 'juegos',
       modalidades: ['pareja'],
       config: {
-        setsParaGanar: 2, juegosSet: 6, puntoOro: true, superTiebreak: false, tmPorSet: 0, participante: 'pareja', marcaSets: 'juegos',
+        setsParaGanar: 2, juegosSet: 6, puntoOro: false, puntoEstrella: true, superTiebreak: false, tmPorSet: 0, participante: 'pareja', marcaSets: 'juegos',
         puntos: { g: 2, e: 0, p: 1, g5: 2, p5: 1 }, maxJugadores: 2, amarillasSuspension: 0
       },
-      reglas: 'Reglas FIP: juegos a 15-30-40 con punto de oro en 40-40 (se puede cambiar a ventaja); set a 6 juegos con 2 de diferencia y muerte súbita a 7 en 6-6; al mejor de 3 sets (opcional: tercer set como súper tie-break a 10). Clasificación: 2 puntos por ganar y 1 por perder.'
+      reglas: 'Reglas FIP: juegos a 15-30-40 con «Star Point» en 40-40 (hasta dos ventajas y luego un punto decisivo; se puede cambiar a punto de oro o a ventaja); set a 6 juegos con 2 de diferencia y muerte súbita a 7 en 6-6; al mejor de 3 sets (opcional: tercer set como súper tie-break a 10). Clasificación: 2 puntos por ganar y 1 por perder.'
     },
     tejo: {
       nombre: 'Tejo', corto: 'Tejo', familia: 'tejo', icono: 'tejo',

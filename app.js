@@ -126,7 +126,7 @@
 
   // ---------- Monitor en vivo (publicación en el servidor) ----------
   const MONITOR_URL = 'https://benkosb.github.io/pitazo-monitor/';
-  const VERSION = '2.11.0';
+  const VERSION = '2.12.0';
   const Nube = window.Nube;
   let tPub = null, pubEnCurso = false, pubPendiente = false;
   const estadoPub = { ok: null, txt: '', hora: 0 };
@@ -2745,7 +2745,7 @@
       return `<div class="col"><div class="cab">${esc(nombreEq(eq))}</div>
         <button class="acc gol" data-a="gol" data-eq="${eq}">${ICO.balon} GOL</button>
         <button class="acc" data-a="falta" data-eq="${eq}">Falta</button>
-        <div class="mini-acc"><button class="acc" data-a="amarilla" data-eq="${eq}"><span class="tarj a"></span>Amar.</button><button class="acc" data-a="roja" data-eq="${eq}"><span class="tarj r"></span>Roja</button></div>
+        <div class="mini-acc ${cfg.tarjetaAzul ? 'tres' : ''}"><button class="acc" data-a="amarilla" data-eq="${eq}"><span class="tarj a"></span>Amar.</button>${cfg.tarjetaAzul ? `<button class="acc" data-a="azul" data-eq="${eq}"><span class="tarj z"></span>Azul</button>` : ''}<button class="acc" data-a="roja" data-eq="${eq}"><span class="tarj r"></span>Roja</button></div>
         <div class="mini-acc">${cfg.tmPorPeriodo > 0 ? `<button class="acc" data-a="tm" data-eq="${eq}" ${usado ? 'disabled' : ''}>T. muerto</button>` : ''}<button class="acc" data-a="arq" data-eq="${eq}" ${cfg.tmPorPeriodo > 0 ? '' : 'style="grid-column:1/-1"'}>Arquero</button></div></div>`;
     };
 
@@ -2844,9 +2844,11 @@
         else if (a === 'amarilla') hojaJugador(p, eq, 'Amarilla · ' + nombreEq(eq), false, (jid) => {
           const ya = p.eventos.some(x => x.tipo === 'amarilla' && x.jugador === jid);
           registrar(p, { tipo: 'amarilla', equipo: eq, jugador: jid });
-          if (ya && jid) { expulsar(p, eq, jid, 'dobleamarilla'); toast('Segunda amarilla: expulsado.'); }
+          if (ya && jid && cfg.tarjetaAzul) darAzul(p, eq, jid, 'dobleamarilla');
+          else if (ya && jid) { expulsar(p, eq, jid, 'dobleamarilla'); toast('Segunda amarilla: expulsado.'); }
           render();
         });
+        else if (a === 'azul') hojaJugador(p, eq, 'Azul · ' + nombreEq(eq), false, (jid) => { darAzul(p, eq, jid, 'directa'); render(); });
         else if (a === 'roja') hojaJugador(p, eq, 'Roja · ' + nombreEq(eq), false, (jid) => { expulsar(p, eq, jid, 'directa'); render(); });
         else if (a === 'tm') {
           pausar(p);
@@ -3030,7 +3032,7 @@
       <div class="mini-acc"><button class="acc" data-a="amarilla" data-eq="${eq}"><span class="tarj a"></span>Amar.</button><button class="acc" data-a="roja" data-eq="${eq}"><span class="tarj r"></span>Roja</button></div>
       ${cfg.tmPorSet > 0 ? `<button class="acc" data-a="tm" data-eq="${eq}" ${terminado || tmUsados(eq) >= cfg.tmPorSet ? 'disabled' : ''}>T. muerto (${tmUsados(eq)}/${cfg.tmPorSet})</button>` : ''}</div>`;
     const anteriores = sets.filter(s => s.ganador).map((s, i) => `<span class="per" style="margin:0 3px">${nomSet[0]}${i + 1} ${s.l}-${s.v}</span>`).join('');
-    const juegoTxt = pad && !terminado ? (pad.tiebreak || pad.superTB ? `${pad.juego.l} - ${pad.juego.v}` : `${T.puntoPadel(pad.juego.l, pad.juego.v, cfg.puntoOro !== false)} - ${T.puntoPadel(pad.juego.v, pad.juego.l, cfg.puntoOro !== false)}`) : '';
+    const juegoTxt = pad && !terminado ? (pad.tiebreak || pad.superTB ? `${pad.juego.l} - ${pad.juego.v}` : `${T.puntoPadel(pad.juego.l, pad.juego.v, cfg.puntoOro !== false && !cfg.puntoEstrella)} - ${T.puntoPadel(pad.juego.v, pad.juego.l, cfg.puntoOro !== false && !cfg.puntoEstrella)}`) : '';
     $view.innerHTML = `
       <div class="marcador">
         <div class="equipos">
@@ -3038,7 +3040,7 @@
           <div class="goles">${actual ? actual.l : m[p.local]}<i>:</i>${actual ? actual.v : m[p.visita]}</div>
           <div class="eqm">${escudo(p.visita, 54)}<b>${esc(nombreEq(p.visita))}</b></div>
         </div>
-        ${pad && !terminado ? `<div class="reloj"><div class="t" style="font-size:40px;min-width:0">${juegoTxt}</div></div><div class="reloj" style="margin-top:2px"><span class="nota" style="margin:0">${pad.tiebreak || pad.superTB ? 'Puntos de la muerte súbita' : 'Puntos del juego'}${!pad.tiebreak && !pad.superTB && cfg.puntoOro !== false && pad.juego.l === 3 && pad.juego.v === 3 ? ' · <b style="color:var(--oro)">PUNTO DE ORO</b>' : ''}</span></div>` : ''}
+        ${pad && !terminado ? `<div class="reloj"><div class="t" style="font-size:40px;min-width:0">${juegoTxt}</div></div><div class="reloj" style="margin-top:2px"><span class="nota" style="margin:0">${pad.tiebreak || pad.superTB ? 'Puntos de la muerte súbita' : 'Puntos del juego'}${!pad.tiebreak && !pad.superTB && T.puntoDecisivo(pad.juego.l, pad.juego.v, cfg) ? ' · <b style="color:var(--oro)">' + (cfg.puntoEstrella ? '★ STAR POINT' : 'PUNTO DE ORO') + '</b>' : ''}</span></div>` : ''}
         <div class="reloj"><span class="per">${terminado ? 'Partido terminado' : nomSet.toUpperCase() + ' ' + nSet + ' · ' + (pad ? '' : 'a ') + meta + (decisivo && !pad ? ' (decisivo)' : '')}</span></div>
         <div class="reloj" style="margin-top:6px"><span class="per">${pad || t.deporte === 'voleibol' ? 'Sets' : 'Juegos'} ${m[p.local]} - ${m[p.visita]}</span></div>
         ${anteriores ? `<div style="text-align:center;margin-top:8px">${anteriores}</div>` : ''}
@@ -3189,6 +3191,13 @@
     if ($('#linkArb')) $('#linkArb').onclick = () => hojaLinkArbitro([p.id]);
   }
 
+  // Azul: no vuelve a ese partido, pero otro jugador puede entrar por él (el equipo no queda con uno menos).
+  function darAzul(p, eq, jid, motivo) {
+    registrar(p, { tipo: 'azul', equipo: eq, jugador: jid, motivo: motivo });
+    vibrar(true);
+    toast((motivo === 'dobleamarilla' ? 'Segunda amarilla: azul. ' : 'Tarjeta azul. ') + 'No vuelve a este partido; puede entrar otro jugador por él.', 4500);
+  }
+
   function expulsar(p, eq, jid, motivo) {
     registrar(p, { tipo: 'roja', equipo: eq, jugador: jid, motivo: motivo });
     vibrar(true);
@@ -3273,7 +3282,7 @@
   // con el partido terminado hay que reabrirlo.
   function hojaJugada(p, e) {
     const enJuego = p.estado === 'envivo';
-    const conAutor = ['gol', 'autogol', 'amarilla', 'roja', 'falta', 'canasta', 'tejo'].indexOf(e.tipo) >= 0 && !e.wo;
+    const conAutor = ['gol', 'autogol', 'amarilla', 'azul', 'roja', 'falta', 'canasta', 'tejo'].indexOf(e.tipo) >= 0 && !e.wo;
     if (!conAutor && !enJuego) return;
     const st = { autor: e.jugador || '', asis: e.asistencia || '' };
     const conAsis = e.tipo === 'gol' && e.modo !== 'penal' && e.modo !== 'doblepenal';
@@ -3289,7 +3298,7 @@
         $$('#cjA [data-j]', pn).forEach(b => { b.onclick = () => { st.autor = b.dataset.j; if (st.asis === st.autor) st.asis = ''; dibujar(pn); }; });
         $$('#cjB [data-j]', pn).forEach(b => { b.onclick = () => { st.asis = b.dataset.j; dibujar(pn); }; });
         pn.querySelector('[data-ok]').onclick = () => {
-          T.cambiarAutor(p, e.id, st.autor || null, conAsis ? (st.asis || null) : undefined);
+          T.cambiarAutor(p, e.id, st.autor || null, conAsis ? (st.asis || null) : undefined, torneo().config.tarjetaAzul);
           for (const jid of [e.jugador, e.asistencia]) if (jid && p.convocados && Array.isArray(p.convocados[e.equipo]) && p.convocados[e.equipo].indexOf(jid) < 0) p.convocados[e.equipo].push(jid);
           guardar(true); cerrarHoja(); render(); toast('Jugada corregida: las estadísticas ya se actualizaron.');
         };
@@ -3299,7 +3308,7 @@
         p.eventos = p.eventos.filter(x => x.id !== e.id);
         // si era la segunda amarilla, quitar también la roja automática
         if (e.tipo === 'amarilla') {
-          const roja = p.eventos.find(x => x.tipo === 'roja' && x.motivo === 'dobleamarilla' && x.jugador === e.jugador);
+          const roja = p.eventos.find(x => (x.tipo === 'roja' || x.tipo === 'azul') && x.motivo === 'dobleamarilla' && x.jugador === e.jugador);
           if (roja) p.eventos = p.eventos.filter(x => x.id !== roja.id);
         }
         guardar(); cerrarHoja(); render();
@@ -3370,7 +3379,7 @@
     const m = mk(p);
     const st = (eq) => {
       const ev = p.eventos.filter(e => e.equipo === eq);
-      return { f: ev.filter(e => e.tipo === 'falta').length, a: ev.filter(e => e.tipo === 'amarilla').length, r: ev.filter(e => e.tipo === 'roja').length, tm: ev.filter(e => e.tipo === 'tiempomuerto').length };
+      return { f: ev.filter(e => e.tipo === 'falta').length, a: ev.filter(e => e.tipo === 'amarilla').length, z: ev.filter(e => e.tipo === 'azul').length, r: ev.filter(e => e.tipo === 'roja').length, tm: ev.filter(e => e.tipo === 'tiempomuerto').length };
     };
     const a = st(p.local), b = st(p.visita);
     const fila = (n, x, y) => `<tr><td>${x}</td><td class="izq" style="text-align:center;color:var(--tinta-2)">${n}</td><td>${y}</td></tr>`;
@@ -3401,7 +3410,7 @@
       ${p.wo ? (p.porRetiro ? `<p class="nota">Se dio por W.O. porque ${esc(nombreEq(p.porRetiro))} se retiró. Para jugarlo, reintegra el equipo.</p>` : `<button class="btn claro ancho" id="quitarWO">Quitar el W.O.</button>${posteriores.empezados ? '<p class="nota">No se puede quitar: la fase siguiente ya empezó.</p>' : ''}`) : `
       ${p.mvp ? `<div class="tarjeta" style="display:flex;gap:10px;align-items:center"><span class="etq na">Figura</span><b>${esc(nombreJug(p.mvp))}</b></div>` : ''}
       <div class="tabla-wrap" style="margin-bottom:12px"><table class="t"><tbody>
-        ${porPeriodo}${f !== 'voleibol' && f !== 'tejo' ? fila('Faltas', a.f, b.f) : ''}${f !== 'baloncesto' && f !== 'tejo' ? fila('Amarillas', a.a, b.a) + fila('Rojas', a.r, b.r) : ''}${f !== 'tejo' && (f !== 'voleibol' || t.config.tmPorSet > 0) ? fila('Tiempos muertos', a.tm, b.tm) : ''}
+        ${porPeriodo}${f !== 'voleibol' && f !== 'tejo' ? fila('Faltas', a.f, b.f) : ''}${f !== 'baloncesto' && f !== 'tejo' ? fila('Amarillas', a.a, b.a) + (t.config.tarjetaAzul || a.z || b.z ? fila('Azules', a.z, b.z) : '') + fila('Rojas', a.r, b.r) : ''}${f !== 'tejo' && (f !== 'voleibol' || t.config.tmPorSet > 0) ? fila('Tiempos muertos', a.tm, b.tm) : ''}
       </tbody></table></div>
       <div class="seccion">Jugadas</div><div class="tarjeta" style="padding:4px 10px">${lineaTiempo(p, true)}</div>
       ${p.eventos.length && f !== 'voleibol' ? '<p class="nota" style="margin-top:-4px">¿Quedó a nombre de otro jugador? Toca la jugada para corregirla.</p>' : ''}
@@ -3585,6 +3594,47 @@
   }
 
   // ---------- Ajustes ----------
+  // ---------- Orden de desempate ----------
+  function htmlDesempate(t) {
+    const d = t.config.desempate, bal = fam() === 'baloncesto';
+    const sel = !d ? '' : d.plantilla || 'propio';
+    const regla = T.desempateDe(t);
+    const ops = [['', bal ? 'FIBA: resultado entre ellos primero' : 'Diferencia de gol primero (el de siempre)']]
+      .concat(bal ? [] : Object.keys(T.PLANTILLAS_DESEMPATE).map(k => [k, T.PLANTILLAS_DESEMPATE[k].nombre])).concat([['propio', 'Mi propio orden']]);
+    let h = `<div class="paso-t" style="margin-top:10px">Si empatan en puntos</div>
+      <label class="campo">Orden de desempate<select id="cDes">${ops.map(([k, n]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+    if (sel === 'propio' && regla) {
+      const fuera = Object.keys(T.CRITERIOS).filter(k => regla.orden.indexOf(k) < 0);
+      h += `<ul class="ord-des">${regla.orden.map((k, i) => `<li class="on"><span>${esc(V.nombreCriterio(t, k))}</span><button data-od="sube|${k}" ${i ? '' : 'disabled'} aria-label="Subir">↑</button><button data-od="baja|${k}" ${i < regla.orden.length - 1 ? '' : 'disabled'} aria-label="Bajar">↓</button><button data-od="quita|${k}" ${regla.orden.length > 1 ? '' : 'disabled'} aria-label="Quitar">×</button></li>`).join('')}
+        ${fuera.map(k => `<li><span>${esc(V.nombreCriterio(t, k))}</span><button data-od="pone|${k}" aria-label="Agregar">+</button></li>`).join('')}</ul>
+        ${regla.orden.indexOf('directo') >= 0 ? `<label class="interruptor">«Resultado entre ellos» solo si empatan dos<input type="checkbox" id="cDesDos" ${regla.soloDos ? 'checked' : ''}></label>` : ''}`;
+    }
+    return h + `<p class="nota" style="margin-top:-4px">${esc(V.notaPuntos(t))}</p>`;
+  }
+  function enlazarDesempate(t) {
+    const c = t.config, s = $('#cDes');
+    if (!s) return;
+    s.onchange = async () => {
+      const v = s.value;
+      if (t.partidos.some(p => p.fase === 'liga' && p.estado === 'finalizado') &&
+        !(await confirmar('El torneo ya tiene partidos jugados. Cambiar el desempate puede mover equipos en la tabla. Hazlo solo si así lo dice el reglamento.', 'Cambiar'))) { render(); return; }
+      const antes = T.desempateDe(t);
+      if (!v) c.desempate = null;
+      else if (v === 'propio') c.desempate = antes ? { orden: antes.orden.slice(), soloDos: antes.soloDos } : { orden: fam() === 'baloncesto' ? ['directo', 'dg', 'gf', 'limpio', 'faltas'] : ['dg', 'gf', 'directo', 'limpio', 'faltas'], soloDos: false };
+      else c.desempate = { plantilla: v };
+      guardar(true); render();
+    };
+    $$('[data-od]').forEach(b => {
+      b.onclick = () => {
+        const [q, k] = b.dataset.od.split('|'), o = c.desempate.orden, i = o.indexOf(k);
+        if (q === 'pone') o.push(k);
+        else if (q === 'quita') o.splice(i, 1);
+        else { const j = i + (q === 'sube' ? -1 : 1); o[i] = o[j]; o[j] = k; }
+        guardar(true); render();
+      };
+    });
+  }
+
   function vistaAjustes() {
     const t = torneo();
     const c = t.config;
@@ -3613,9 +3663,13 @@
           <label class="interruptor">Reloj en cuenta regresiva (tiempo efectivo)<input type="checkbox" id="cDesc" ${c.relojDescendente ? 'checked' : ''}></label>
           <div class="dos">${num('cPg', 'Puntos por ganar', c.puntos.g, 1, 5)}${num('cPe', 'Puntos por empatar', c.puntos.e, 0, 3)}</div>` : ''}
         ${f === 'baloncesto' || f === 'tejo' || (f === 'voleibol' && t.deporte !== 'voleibol') ? `<div class="dos">${num('cPg', 'Puntos por ganar', c.puntos.g, 1, 5)}${num('cPp', 'Puntos por perder', c.puntos.p, 0, 3)}</div>` : ''}
-        ${c.marcaSets === 'juegos' ? `<label class="interruptor">Punto de oro en 40-40 (si no, ventaja)<input type="checkbox" id="cOro" ${c.puntoOro !== false ? 'checked' : ''}></label>
+        ${c.marcaSets === 'juegos' ? `<label class="campo">Cuando el juego va 40-40<select id="cDeuce">${[['estrella', 'Star Point: dos ventajas y punto decisivo'], ['oro', 'Punto de oro: decide el siguiente punto'], ['ventaja', 'Ventaja: hasta ganar por dos']].map(([k, n]) => `<option value="${k}" ${k === (c.puntoEstrella ? 'estrella' : c.puntoOro !== false ? 'oro' : 'ventaja') ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
           <label class="interruptor">Tercer set como súper tie-break a 10<input type="checkbox" id="cStb" ${c.superTiebreak ? 'checked' : ''}></label>` : ''}
-        ${f === 'goles' ? `<div class="dos">${num('cAma', 'Amarillas = 1 fecha (0 = no)', c.amarillasSuspension, 0, 10)}${num('cRoj', 'Fechas por roja', c.fechasRoja, 0, 5)}</div>` : ''}
+        ${f === 'goles' ? `<div class="dos">${num('cAma', 'Amarillas = 1 fecha (0 = no)', c.amarillasSuspension, 0, 10)}${num('cRoj', 'Fechas por roja', c.fechasRoja, 0, 5)}</div>
+          <label class="interruptor">Usar tarjeta azul (sale y lo reemplaza otro)<input type="checkbox" id="cAzul" ${c.tarjetaAzul ? 'checked' : ''}></label>
+          ${c.tarjetaAzul ? num('cAzS', 'Azules = 1 fecha (0 = no)', c.azulesSuspension, 0, 10) : ''}` : ''}
+        ${t.deporte === 'badminton' ? `<div class="chips" style="margin-bottom:10px">${[[15, 21, '3 × 15 (BWF 2027)'], [21, 30, '3 × 21 (anterior)']].map(([n, tope, x]) => `<button class="chip ${c.puntosSet === n && c.tope === tope ? 'on' : ''}" data-bad="${n}|${tope}">${x}</button>`).join('')}</div>` : ''}
+        ${(f === 'goles' || f === 'baloncesto') && c.formato !== 'eliminacion' ? htmlDesempate(t) : ''}
         ${DP.etiquetas(t).modo === 'equipo' ? `<div class="paso-t">Planilla oficial</div>
           <label class="campo">Categoría<input id="cCat" maxlength="40" value="${esc(c.categoria || '')}" placeholder="Ej.: Libre, Sub-17, Veteranos"></label>
           <label class="campo">Rama<select id="cRama"><option value="">Sin indicar</option>${['M', 'F', 'Mixto'].map(r => `<option value="${r}" ${c.rama === r ? 'selected' : ''}>${r === 'M' ? 'Masculina' : r === 'F' ? 'Femenina' : 'Mixta'}</option>`).join('')}</select></label>
@@ -3682,7 +3736,10 @@
       if ($('#cPe')) c.puntos.e = entero('cPe', 0, 3, c.puntos.e);
       if ($('#cPp')) c.puntos.p = entero('cPp', 0, 3, c.puntos.p);
       if (f === 'voleibol' && t.deporte !== 'voleibol') { c.puntos.g5 = c.puntos.g; c.puntos.p5 = c.puntos.p; }
-      if ($('#cOro')) c.puntoOro = $('#cOro').checked;
+      if ($('#cDeuce')) { const v = $('#cDeuce').value; c.puntoEstrella = v === 'estrella'; c.puntoOro = v === 'oro'; }
+      if ($('#cAzul')) c.tarjetaAzul = $('#cAzul').checked;
+      if ($('#cAzS')) c.azulesSuspension = entero('cAzS', 0, 10, 2);
+      if ($('#cDesDos') && c.desempate && !c.desempate.plantilla) c.desempate.soloDos = $('#cDesDos').checked;
       if ($('#cStb')) c.superTiebreak = $('#cStb').checked;
       if ($('#cPro')) c.prorroga = $('#cPro').checked;
       if ($('#cDesc')) c.relojDescendente = $('#cDesc').checked;
@@ -3690,10 +3747,13 @@
       if ($('#cFotos')) c.fotosMonitor = $('#cFotos').checked;
       $sub.textContent = t.nombre; guardar();
     };
-    $$('#view input:not(#gKey)').forEach(i => { i.onchange = () => { aplicar(); if (i.id === 'cCla' || i.id === 'cPas' || i.id === 'cGru') render(); }; });
+    $$('#view input:not(#gKey)').forEach(i => { i.onchange = () => { aplicar(); if (i.id === 'cCla' || i.id === 'cPas' || i.id === 'cGru' || i.id === 'cAzul') render(); }; });
     $$('[data-fmt]').forEach(b => { b.onclick = () => { aplicar(); c.formato = b.dataset.fmt; guardar(); render(); }; });
     $('#gKey').onchange = () => { db.gemini = $('#gKey').value.trim(); db.modelo = ''; guardar(); };
     if ($('#cRama')) $('#cRama').onchange = aplicar;
+    if ($('#cDeuce')) $('#cDeuce').onchange = aplicar;
+    $$('[data-bad]').forEach(b => { b.onclick = () => { aplicar(); const [n, tope] = b.dataset.bad.split('|').map(Number); c.puntosSet = n; c.puntosDecisivo = n; c.tope = tope; guardar(); render(); }; });
+    enlazarDesempate(t);
     if ($('#cBanner')) $('#cBanner').onclick = async () => {
       try {
         const src = await obtenerImagen('Banner de la planilla'); if (!src) return;

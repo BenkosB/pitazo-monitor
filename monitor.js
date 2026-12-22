@@ -6,7 +6,7 @@
   const T = window.Torneo, ES = window.Escudos, Nube = window.Nube, V = window.Vistas, DP = window.Deportes, TJ = window.Tarjeta, Envivo = window.Envivo, QR = window.qrcode;
   const Cap = window.Capacitor;
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
-  const VERSION = '2.11.0';
+  const VERSION = '2.12.0';
   const AppP = nativo && Cap.Plugins ? Cap.Plugins.App : null;
   const Share = nativo && Cap.Plugins ? Cap.Plugins.Share : null;
   const FS = nativo && Cap.Plugins ? Cap.Plugins.Filesystem : null;
@@ -415,7 +415,7 @@
       const pad = cfg.marcaSets === 'juegos' ? T.padel(p, cfg) : null;
       const nomSet = t.deporte === 'voleibol' || pad ? 'Set' : 'Juego';
       const prev = sets.filter(x => x.ganador).map((x, i) => `<span class="per" style="margin:0 3px">${nomSet[0]}${i + 1} ${x.l}-${x.v}</span>`).join('');
-      const juego = pad && !fin ? `<div class="reloj"><span class="per" style="font-size:22px">${pad.tiebreak || pad.superTB ? 'Muerte súbita ' + pad.juego.l + '-' + pad.juego.v : T.puntoPadel(pad.juego.l, pad.juego.v, cfg.puntoOro !== false) + ' - ' + T.puntoPadel(pad.juego.v, pad.juego.l, cfg.puntoOro !== false)}</span></div>` : '';
+      const juego = pad && !fin ? `<div class="reloj"><span class="per" style="font-size:22px">${pad.tiebreak || pad.superTB ? 'Muerte súbita ' + pad.juego.l + '-' + pad.juego.v : T.puntoPadel(pad.juego.l, pad.juego.v, cfg.puntoOro !== false && !cfg.puntoEstrella) + ' - ' + T.puntoPadel(pad.juego.v, pad.juego.l, cfg.puntoOro !== false && !cfg.puntoEstrella)}</span></div>` : '';
       return `<div class="marcador ${grande ? '' : 'chico'}" ${attr}>${cab}${lados(act ? act.l + '<i>:</i>' + act.v : m[p.local] + '<i>:</i>' + m[p.visita])}${juego}
         <div class="reloj"><span class="per">${fin ? 'Terminado' : nomSet.toUpperCase() + ' ' + sets.length} · ${pad || t.deporte === 'voleibol' ? 'Sets' : 'Juegos'} ${m[p.local]} - ${m[p.visita]}</span></div>
         ${prev ? `<div style="text-align:center;margin-top:8px">${prev}</div>` : ''}<div data-infer="${esc(p.id)}">${infer(p)}</div></div>`;
@@ -653,7 +653,7 @@
     const m = mk(p);
     const st = (eq) => {
       const ev = p.eventos.filter(e => e.equipo === eq);
-      return { f: ev.filter(e => e.tipo === 'falta').length, a: ev.filter(e => e.tipo === 'amarilla').length, r: ev.filter(e => e.tipo === 'roja').length, tm: ev.filter(e => e.tipo === 'tiempomuerto').length };
+      return { f: ev.filter(e => e.tipo === 'falta').length, a: ev.filter(e => e.tipo === 'amarilla').length, z: ev.filter(e => e.tipo === 'azul').length, r: ev.filter(e => e.tipo === 'roja').length, tm: ev.filter(e => e.tipo === 'tiempomuerto').length };
     };
     const a = st(p.local), b = st(p.visita);
     const fila = (n, x, y) => `<tr><td>${x}</td><td style="color:var(--tinta-2)">${n}</td><td>${y}</td></tr>`;
@@ -680,7 +680,7 @@
     } else {
       if (p.mvp) h += `<div class="tarjeta" style="display:flex;gap:10px;align-items:center"><span class="etq na">Figura</span><b>${esc(nombreJug(p.mvp))}</b></div>`;
       const ft = f === 'tejo' ? [T.figurasTejo(p.local, [p]), T.figurasTejo(p.visita, [p])] : null;
-      h += `<div class="tabla-wrap" style="margin-bottom:12px"><table class="t"><tbody>${ft ? fila('Moñonas', ft[0].monona, ft[1].monona) + fila('Embocinadas', ft[0].embocinada, ft[1].embocinada) + fila('Mechas', ft[0].mecha, ft[1].mecha) + fila('Manos', ft[0].mano, ft[1].mano) : ''}${f !== 'voleibol' && f !== 'tejo' ? fila('Faltas', a.f, b.f) : ''}${f !== 'baloncesto' && f !== 'tejo' ? fila('Amarillas', a.a, b.a) + fila('Rojas', a.r, b.r) : ''}${f !== 'tejo' && (f !== 'voleibol' || t.config.tmPorSet > 0) ? fila('Tiempos muertos', a.tm, b.tm) : ''}</tbody></table></div>
+      h += `<div class="tabla-wrap" style="margin-bottom:12px"><table class="t"><tbody>${ft ? fila('Moñonas', ft[0].monona, ft[1].monona) + fila('Embocinadas', ft[0].embocinada, ft[1].embocinada) + fila('Mechas', ft[0].mecha, ft[1].mecha) + fila('Manos', ft[0].mano, ft[1].mano) : ''}${f !== 'voleibol' && f !== 'tejo' ? fila('Faltas', a.f, b.f) : ''}${f !== 'baloncesto' && f !== 'tejo' ? fila('Amarillas', a.a, b.a) + (t.config.tarjetaAzul || a.z || b.z ? fila('Azules', a.z, b.z) : '') + fila('Rojas', a.r, b.r) : ''}${f !== 'tejo' && (f !== 'voleibol' || t.config.tmPorSet > 0) ? fila('Tiempos muertos', a.tm, b.tm) : ''}</tbody></table></div>
         <div class="seccion">Jugadas</div><div class="tarjeta" style="padding:4px 10px">${lineaTiempo(p)}</div>`;
     }
     const tr = p.transmision || (p.estado === 'envivo' && t.transmision);

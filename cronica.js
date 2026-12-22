@@ -28,7 +28,7 @@
   function firma(t, p) {
     const m = T.marcador(p, t);
     return JSON.stringify([p.estado, m[p.local], m[p.visita], p.penales || null, p.mvp || null, p.ajedrez || null, !!p.wo, p.setsManual || null,
-      p.eventos.filter(e => ['gol', 'autogol', 'roja', 'canasta', 'tejo'].indexOf(e.tipo) >= 0).map(e => [e.tipo, e.equipo, e.jugador || '', e.valor || 0]),
+      p.eventos.filter(e => ['gol', 'autogol', 'roja', 'azul', 'canasta', 'tejo'].indexOf(e.tipo) >= 0).map(e => [e.tipo, e.equipo, e.jugador || '', e.valor || 0]),
       nEq(t, p.local), nEq(t, p.visita)].concat(p.wo && p.wo !== true ? [p.wo, !!p.porRetiro] : []));
   }
 
@@ -113,6 +113,8 @@
       if (fig.length) parr.push(fig.join('; ') + '.');
     }
     const rojas = p.eventos.filter(e => e.tipo === 'roja' && e.jugador && nJug(t, e.jugador));
+    const azules = p.eventos.filter(e => e.tipo === 'azul' && e.jugador && nJug(t, e.jugador));
+    if (azules.length) parr.push('Tarjeta azul para ' + lista(azules.map(e => nJug(t, e.jugador) + ' (' + nEq(t, e.equipo) + ')')) + '.');
     if (rojas.length) parr.push('Tarjeta roja para ' + lista(rojas.map(e => nJug(t, e.jugador) + ' (' + nEq(t, e.equipo) + ')')) + '.');
     if (p.mvp && nJug(t, p.mvp)) { const b = T.buscarJugador(t, p.mvp); parr.push('La figura del partido fue ' + b.jugador.nombre + ', de ' + b.equipo.nombre + '.'); }
     if (p.fase === 'final' && g) parr.push('¡' + NG + ' se corona campeón de ' + t.nombre + '!');

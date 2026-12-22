@@ -83,9 +83,10 @@
       if (p.estado !== 'finalizado' && p.estado !== 'envivo') continue;
       for (const ev of p.eventos) {
         if (!ev.jugador || ev.equipo !== e.id) continue;
-        const x = s[ev.jugador] = s[ev.jugador] || { goles: 0, amarillas: 0, rojas: 0, puntos: 0 };
+        const x = s[ev.jugador] = s[ev.jugador] || { goles: 0, amarillas: 0, azules: 0, rojas: 0, puntos: 0 };
         if (ev.tipo === 'gol') x.goles++;
         else if (ev.tipo === 'amarilla') x.amarillas++;
+        else if (ev.tipo === 'azul') x.azules++;
         else if (ev.tipo === 'roja') x.rojas++;
         else if (ev.tipo === 'canasta') x.puntos += ev.valor || 0;
       }
@@ -143,6 +144,7 @@
     if (s.goles) x.push(`⚽ ${s.goles}`);
     if (s.puntos) x.push(`${s.puntos} pts`);
     if (s.amarillas) x.push(`<span class="tj am"></span>${s.amarillas}`);
+    if (s.azules) x.push(`<span class="tj az"></span>${s.azules}`);
     if (s.rojas) x.push(`<span class="tj ro"></span>${s.rojas}`);
     if (su && su.pendientes > 0) x.push(`<b class="susp-d">Suspendido ${su.pendientes} fecha${su.pendientes === 1 ? '' : 's'} (${esc(su.motivo)})</b>`);
     else if (su && su.amarillasAcum && st.t.config.amarillasSuspension) x.push(`${su.amarillasAcum}/${st.t.config.amarillasSuspension} amarillas para suspensión`);

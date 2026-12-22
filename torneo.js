@@ -32,7 +32,11 @@
   // Completa la configuración (torneos de versiones anteriores eran todos de fútbol sala).
   function normalizar(t) {
     if (!t.deporte) t.deporte = 'futsal';
-    t.config = Object.assign(configDefecto(t.deporte), t.config || {});
+    const previa = t.config || {};
+    t.config = Object.assign(configDefecto(t.deporte), previa);
+    // Torneos creados antes de estas reglas: conservan las que tenían.
+    if (previa.tarjetaAzul === undefined && t.partidos && t.partidos.length) t.config.tarjetaAzul = false;
+    if (previa.puntoOro !== undefined && previa.puntoEstrella === undefined) t.config.puntoEstrella = false;
     if (!t.config.puntos) t.config.puntos = configDefecto(t.deporte).puntos;
     if (!t.llave) legadoLlave(t);
     return t;
@@ -192,7 +196,7 @@
         continue;
       }
       const w = L ? pl : pv, o = L ? pv : pl;
-      const gana = w >= 4 && (w - o >= 2 || (cfg.puntoOro !== false && o >= 3));
+      const gana = w >= 4 && (w - o >= 2 || (!cfg.puntoEstrella && cfg.puntoOro !== false && o >= 3) || (cfg.puntoEstrella && o >= 5 && w > o));
       if (!gana) continue;
       if (L) jl++; else jv++;
       pl = 0; pv = 0;
@@ -203,6 +207,12 @@
     const terminado = gl >= sp || gv >= sp;
     if (!terminado && (jl || jv || pl || pv || !sets.length)) sets.push({ l: stb ? pl : jl, v: stb ? pv : jv, ganador: null, stb: stb || undefined });
     return { sets, juego: { l: pl, v: pv }, tiebreak: tb, superTB: stb, terminado };
+  }
+  // ¿El próximo punto decide el juego? 'oro' (40-40), 'estrella' (tras dos ventajas) o null.
+  function puntoDecisivo(l, v, cfg) {
+    if (l !== v) return null;
+    if (cfg.puntoEstrella) return l >= 5 ? 'estrella' : null;
+    return cfg.puntoOro !== false && l === 3 ? 'oro' : null;
   }
   // Texto del juego de pádel en curso: 0, 15, 30, 40, AD.
   function puntoPadel(n, o, oro) {
@@ -393,16 +403,17 @@
 
   // Juego limpio de un equipo: puntos por tarjetas (amarilla 1, roja 3) y faltas acumuladas.
   function juegoLimpio(eq, partidos) {
-    let fp = 0, fa = 0, am = 0, ro = 0;
+    let fp = 0, fa = 0, am = 0, az = 0, ro = 0;
     for (const p of partidos) {
       for (const e of p.eventos) {
         if (e.equipo !== eq) continue;
         if (e.tipo === 'amarilla') { fp += 1; am++; }
+        else if (e.tipo === 'azul') { fp += 1.5; az++; } // misma proporción de Mindeporte: 10, 15 y 30
         else if (e.tipo === 'roja') { fp += 3; ro++; }
         else if (e.tipo === 'falta') fa++;
       }
     }
-    return { fp, fa, am, ro };
+    return { fp, fa, am, az, ro };
   }
 
   function filaVacia(eq) {
@@ -503,6 +514,66 @@
       (y.gf - x.gf) || (x.gc - y.gc) || (y.dg - x.dg);
   }
 
+  // ---------- Desempates configurables (familia goles y baloncesto) ----------
+  // Se comparan en orden los equipos con los mismos puntos. «directo» mira solo los partidos entre los
+  // empatados (puntos, diferencia y anotados); con soloDos no se usa si empatan tres o más.
+  const CRITERIOS = {
+    directo: 'Resultado entre ellos', dg: 'Diferencia de gol', gf: 'Más goles a favor', gc: 'Menos goles en contra',
+    pg: 'Más partidos ganados', prom: 'Promedio de gol (a favor ÷ en contra)', limpio: 'Juego limpio (menos tarjetas)', faltas: 'Menos faltas acumuladas'
+  };
+  const PLANTILLAS_DESEMPATE = {
+    mundial: { nombre: 'Resultado entre ellos primero (Mundial 2026)', orden: ['directo', 'dg', 'gf', 'limpio'], soloDos: false },
+    mindeporte: { nombre: 'Juegos Intercolegiados 2026 (Mindeporte)', orden: ['directo', 'limpio', 'pg', 'dg', 'gf', 'gc', 'prom'], soloDos: true }
+  };
+  function desempateDe(t) {
+    const d = t.config.desempate, fam = D.familia(t);
+    if (!d || (fam !== 'goles' && fam !== 'baloncesto')) return null;
+    const base = PLANTILLAS_DESEMPATE[d.plantilla] || d;
+    const orden = (Array.isArray(base.orden) ? base.orden : []).filter((k, i, a) => CRITERIOS[k] && a.indexOf(k) === i);
+    return orden.length ? { orden, soloDos: !!base.soloDos } : null;
+  }
+  function desempatar(t, lista, jugados, regla) {
+    const razon = (f) => f.gc === 0 ? (f.gf > 0 ? Infinity : 0) : f.gf / f.gc;
+    const cmp = {
+      dg: (x, y) => y.dg - x.dg, gf: (x, y) => y.gf - x.gf, gc: (x, y) => x.gc - y.gc, pg: (x, y) => y.pg - x.pg,
+      prom: (x, y) => { const a = razon(x), b = razon(y); return a === b ? 0 : b > a ? 1 : -1; },
+      limpio: (x, y) => x.fp - y.fp, faltas: (x, y) => x.fa - y.fa
+    };
+    // total: cuántos empataron en puntos al comienzo (decide si «directo» aplica con soloDos).
+    const resolver = (fs, k, total) => {
+      if (fs.length < 2) return fs;
+      if (k >= regla.orden.length) return fs.slice().sort((x, y) => claveSorteo(t, x.eq) - claveSorteo(t, y.eq));
+      const c = regla.orden[k];
+      if (c === 'directo' && regla.soloDos && total > 2) return resolver(fs, k + 1, total);
+      let comparar = cmp[c];
+      if (c === 'directo') {
+        const ids = fs.map(f => f.eq), mini = {};
+        for (const id of ids) mini[id] = filaVacia(id);
+        for (const p of jugados) if (ids.indexOf(p.local) >= 0 && ids.indexOf(p.visita) >= 0) sumar(t, mini, p);
+        for (const id of ids) mini[id].dg = mini[id].gf - mini[id].gc;
+        comparar = (x, y) => (mini[y.eq].pts - mini[x.eq].pts) || (mini[y.eq].dg - mini[x.eq].dg) || (mini[y.eq].gf - mini[x.eq].gf);
+      }
+      const orden = fs.slice().sort(comparar);
+      let out = [];
+      for (let i = 0; i < orden.length;) {
+        let j = i + 1;
+        while (j < orden.length && comparar(orden[i], orden[j]) === 0) j++;
+        out = out.concat(resolver(orden.slice(i, j), k + 1, total));
+        i = j;
+      }
+      return out;
+    };
+    const porPts = lista.slice().sort((x, y) => y.pts - x.pts);
+    let salida = [];
+    for (let i = 0; i < porPts.length;) {
+      let j = i + 1;
+      while (j < porPts.length && porPts[j].pts === porPts[i].pts) j++;
+      salida = salida.concat(resolver(porPts.slice(i, j), 0, j - i));
+      i = j;
+    }
+    return salida;
+  }
+
   function tabla(t, grupo) {
     const fam = D.familia(t);
     if (fam === 'ajedrez') return tablaAjedrez(t);
@@ -523,9 +594,10 @@
         ? (x, y) => (y.pts - x.pts)
         : (x, y) => (y.pts - x.pts) || (y.dg - x.dg) || (y.gf - x.gf);
     const lista = Object.values(filas).sort(base);
-    const salida = [];
+    const regla = desempateDe(t);
+    const salida = regla ? desempatar(t, lista, jugados, regla) : [];
     let i = 0;
-    while (i < lista.length) {
+    while (!regla && i < lista.length) {
       let j = i + 1;
       while (j < lista.length && base(lista[i], lista[j]) === 0) j++;
       const grupoE = lista.slice(i, j);
@@ -566,7 +638,7 @@
     const fila = (jid, eq) => {
       if (!s[jid]) {
         s[jid] = { id: jid, eq: eq, goles: 0, penales: 0, dobles: 0, autogoles: 0, asistencias: 0,
-          amarillas: 0, rojas: 0, faltas: 0, mvp: 0, pjArquero: 0, recibidos: 0, invictas: 0,
+          amarillas: 0, azules: 0, rojas: 0, faltas: 0, mvp: 0, pjArquero: 0, recibidos: 0, invictas: 0,
           puntos: 0, v1: 0, v2: 0, v3: 0, mano: 0, mecha: 0, embocinada: 0, monona: 0 };
       }
       return s[jid];
@@ -587,6 +659,7 @@
             if (e.valor === 1) f.v1++; else if (e.valor === 2) f.v2++; else if (e.valor === 3) f.v3++;
           } else if (e.tipo === 'autogol') f.autogoles++;
           else if (e.tipo === 'amarilla') f.amarillas++;
+          else if (e.tipo === 'azul') f.azules++;
           else if (e.tipo === 'roja') f.rojas++;
           else if (e.tipo === 'falta') f.faltas++;
           else if (e.tipo === 'tejo') {
@@ -656,13 +729,21 @@
         .sort((a, b) => (a.fin || 0) - (b.fin || 0));
       for (const j of (eq.jugadores || [])) {
         const r = { pendientes: 0, cumplidas: [], amarillasAcum: 0, motivo: '' };
+        let azulesAcum = 0;
         for (const p of jugados) {
           // FIFA, art. 66: en un W.O. la fecha se cumple solo si el equipo del suspendido no fue el responsable.
           if (r.pendientes > 0 && !(p.wo && ausenteWO(p, eq.id))) { r.pendientes--; r.cumplidas.push(p.id); }
           const ev = p.eventos.filter(e => e.jugador === j.id);
           const rojas = ev.filter(e => e.tipo === 'roja').length;
+          const azules = ev.filter(e => e.tipo === 'azul').length;
           const amar = ev.filter(e => e.tipo === 'amarilla').length;
           if (rojas) { r.pendientes += (cfg.fechasRoja || 0) * rojas; r.motivo = 'tarjeta roja'; }
+          else if (azules) { // vale la tarjeta más grave del partido: las amarillas de ese día no se acumulan
+            azulesAcum += azules;
+            while (cfg.azulesSuspension > 0 && azulesAcum >= cfg.azulesSuspension) {
+              azulesAcum -= cfg.azulesSuspension; r.pendientes++; r.motivo = cfg.azulesSuspension + (cfg.azulesSuspension === 1 ? ' azul' : ' azules');
+            }
+          }
           else if (amar) {
             r.amarillasAcum += amar;
             while (cfg.amarillasSuspension > 0 && r.amarillasAcum >= cfg.amarillasSuspension) {
@@ -672,6 +753,7 @@
             }
           }
         }
+        if (azulesAcum) r.azulesAcum = azulesAcum;
         res[j.id] = r;
       }
     }
@@ -1014,7 +1096,7 @@
 
   // Cambia el autor de una jugada (y la asistencia) sin tocar el marcador.
   // Si la amarilla era la segunda del jugador, su roja automática se quita o se pasa a quien corresponde.
-  function cambiarAutor(p, id, jugador, asistencia) {
+  function cambiarAutor(p, id, jugador, asistencia, conAzul) {
     const e = p.eventos.find(x => x.id === id);
     if (!e) return false;
     const antes = e.jugador;
@@ -1023,17 +1105,17 @@
     if (e.rapido && e.jugador) e.identificado = true;
     if (e.tipo === 'amarilla' && antes !== e.jugador) {
       const am = (j) => p.eventos.filter(x => x.tipo === 'amarilla' && x.jugador === j);
-      const auto = (j) => p.eventos.find(x => x.tipo === 'roja' && x.motivo === 'dobleamarilla' && x.jugador === j);
+      const auto = (j) => p.eventos.find(x => (x.tipo === 'roja' || x.tipo === 'azul') && x.motivo === 'dobleamarilla' && x.jugador === j);
       if (antes && am(antes).length < 2 && auto(antes)) { const r = auto(antes); p.eventos = p.eventos.filter(x => x !== r); }
-      if (e.jugador && am(e.jugador).length >= 2 && !p.eventos.some(x => x.tipo === 'roja' && x.jugador === e.jugador)) {
+      if (e.jugador && am(e.jugador).length >= 2 && !p.eventos.some(x => (x.tipo === 'roja' || x.tipo === 'azul') && x.jugador === e.jugador)) {
         const u = am(e.jugador).sort((x, y) => (x.abs || 0) - (y.abs || 0)).pop();
-        p.eventos.push({ id: uid(), tipo: 'roja', motivo: 'dobleamarilla', equipo: e.equipo, jugador: e.jugador, tiempo: u.tiempo, seg: u.seg, abs: u.abs, ts: Date.now() });
+        p.eventos.push({ id: uid(), tipo: conAzul ? 'azul' : 'roja', motivo: 'dobleamarilla', equipo: e.equipo, jugador: e.jugador, tiempo: u.tiempo, seg: u.seg, abs: u.abs, ts: Date.now() });
       }
     }
     return true;
   }
 
-  const api = { MAX_LLAVE, darWO, quitarWO, contarWO, ausenteWO, marcadorWO, retirarEquipo, reintegrarEquipo, cambiarAutor,
+  const api = { MAX_LLAVE, CRITERIOS, PLANTILLAS_DESEMPATE, desempateDe, puntoDecisivo, darWO, quitarWO, contarWO, ausenteWO, marcadorWO, retirarEquipo, reintegrarEquipo, cambiarAutor,
     uid, ELIM, configDefecto, normalizar, nuevoTorneo, nuevoPartido, generarFixture, fixtureVueltas, generarCalendario,
     nombresGrupos, sortearGrupos, marcador, setsDe, puntosVoley, otro, duracionTiempo, absoluto, faltasAcumuladas,
     tiemposMuertos, tmBaloncesto, ganador, perdedor, tabla, estadisticasJugadores, estadisticasEquipos, arqueroEnCancha,

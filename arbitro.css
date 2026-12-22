@@ -85,6 +85,9 @@ body.libreta #vista { overflow: hidden; padding: 0; display: flex; flex-directio
 .ba.gol { background: #1e3a28; color: #c9ffdc; }
 .ba.ama .mk { background: var(--amarilla); }
 .ba.roj .mk { background: var(--rojo); }
+.ba.azu .mk { background: var(--azul); }
+.botonera.cuatro { grid-template-columns: repeat(4, 1fr); }
+.botonera.cuatro .ba { font-size: 14px; }
 .notas { display: flex; gap: 6px; overflow-x: auto; min-height: 40px; align-items: center; scrollbar-width: none; flex: 1; align-content: flex-start; flex-wrap: wrap; overflow-y: auto; }
 .nt { border: 1px solid var(--linea); background: var(--sup); border-radius: 10px; min-height: 36px; padding: 2px 8px; display: inline-flex; align-items: center; gap: 4px; font-size: 15px; font-weight: 700; white-space: nowrap; }
 .nt .mk { width: 10px; height: 14px; border-radius: 2px; }

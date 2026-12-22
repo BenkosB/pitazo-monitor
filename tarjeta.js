@@ -31,7 +31,7 @@
         puntos: ev.filter(e => e.tipo === 'canasta' || e.tipo === 'tejo').reduce((s, e) => s + (e.valor || 0), 0),
         triples: ev.filter(e => e.tipo === 'canasta' && e.valor === 3).length,
         asist: p.eventos.filter(e => e.tipo === 'gol' && e.asistencia === jid).length,
-        amarillas: ev.filter(e => e.tipo === 'amarilla').length, rojas: ev.filter(e => e.tipo === 'roja').length,
+        amarillas: ev.filter(e => e.tipo === 'amarilla').length, rojas: ev.filter(e => e.tipo === 'roja').length, azules: ev.filter(e => e.tipo === 'azul').length,
         mvp: p.estado === 'finalizado' && p.mvp === jid
       };
     });
@@ -58,7 +58,7 @@
     else if (fam === 'baloncesto') v = 52 + Math.min(30, (s.puntos / Math.max(pj, 1)) * 1.6) + Math.min(6, s.v3 * 0.6) + s.mvp * 3 - Math.min(6, s.faltas * 0.3);
     else if (fam === 'voleibol') v = 56 + (pj ? (ganados / pj) * 18 : 0) + s.mvp * 5 - tarj * 2;
     else if (arquero && s.pjArquero > 0) v = 56 + Math.max(0, 22 - (s.recibidos / s.pjArquero) * 5) + s.invictas * 3 + s.mvp * 3 + s.goles * 2 - tarj * 1.5;
-    else v = 52 + Math.min(24, ((s.goles * 4 + s.asistencias * 3) / Math.max(pj, 1)) * 5) + Math.min(10, s.goles + s.asistencias * 0.5) + s.mvp * 3 - s.amarillas - s.rojas * 4;
+    else v = 52 + Math.min(24, ((s.goles * 4 + s.asistencias * 3) / Math.max(pj, 1)) * 5) + Math.min(10, s.goles + s.asistencias * 0.5) + s.mvp * 3 - s.amarillas - (s.azules || 0) * 2 - s.rojas * 4;
     // Con pocos partidos la valoración se acerca a 55: un buen día no basta para ser élite.
     v = 55 + (v - 55) * Math.min(1, (pj + 1) / 5);
     if (campeon) v += 3;
@@ -257,6 +257,7 @@
       if (h.puntos) bits.push(h.puntos + ' pts');
       if (h.asist) bits.push(h.asist + ' asist.');
       if (h.amarillas) bits.push('🟨'.repeat(h.amarillas));
+      if (h.azules) bits.push('🟦');
       if (h.rojas) bits.push('🟥');
       if (h.mvp) bits.push('⭐ Figura');
       return `<div class="hist"><span class="res ${h.res || 'V'}">${h.vivo ? '●' : h.res}</span>${ctx.escudo(h.rival, 22)}<span class="riv">${esc(ctx.nombreEq(h.rival))}</span><b>${h.gf}-${h.gc}</b><small>${esc(bits.join(' · '))}</small></div>`;

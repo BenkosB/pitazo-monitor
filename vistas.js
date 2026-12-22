@@ -126,14 +126,24 @@
       filas.map(x => `<tr class="${clase(x)}"><td class="pos">${x.pos}</td>${eqc(x.eq)}${fila(x)}</tr>`).join('') + '</tbody></table></div>';
   }
 
+  function nombreCriterio(t, k) {
+    const s = T.CRITERIOS[k] || k;
+    return fam(t) === 'baloncesto' ? s.replace('Diferencia de gol', 'Diferencia de puntos').replace('goles', 'puntos').replace('Promedio de gol', 'Promedio de puntos') : s;
+  }
   function notaPuntos(t) {
     const f = fam(t), p = t.config.puntos;
     if (f === 'ajedrez') return 'Victoria 1, tablas ½, derrota 0; ronda libre 1. Desempate: Buchholz menos el peor rival (Bu-1), Buchholz (Bu: suma de los puntos de los rivales), Sonneborn-Berger (SB: puntos de los rivales ganados y la mitad de los empatados) y victorias.';
     if (f === 'tejo') return `Puntos: ${p.g} por ganar y ${p.p} por perder. Desempate: más moñonas, embocinadas y mechas, más puntos a favor (PF), menos en contra (PC), diferencia y, por último, sorteo.`;
     if (f === 'voleibol' && t.deporte !== 'voleibol') return `Puntos: ${p.g} por ganar y ${p.p} por perder. Desempate: partidos ganados, relación de sets, relación de ${t.config.marcaSets === 'juegos' ? 'juegos' : 'puntos'}, resultado entre ellos y, por último, sorteo.`;
     if (f === 'voleibol') return `Orden: partidos ganados, puntos (ganar sin llegar al set decisivo ${p.g}; en el decisivo ${p.g5 != null ? p.g5 : 2} al ganador y ${p.p5 != null ? p.p5 : 1} al perdedor), relación de sets, relación de puntos, juego limpio y, por último, sorteo.`;
+    const regla = T.desempateDe(t);
+    if (regla) {
+      const tar = t.config.tarjetaAzul ? 'amarilla 1, azul 1,5, roja 3' : 'amarilla 1, roja 3';
+      const txt = regla.orden.map(k => nombreCriterio(t, k).toLowerCase() + (k === 'directo' && regla.soloDos ? ' (solo si empatan dos)' : k === 'limpio' && f === 'goles' ? ': ' + tar : '')).join('; ');
+      return (f === 'baloncesto' ? `Puntos: ${p.g} por ganar y ${p.p} por perder.` : `Puntos: ganar ${p.g}, empatar ${p.e}.`) + ` Desempate, en orden: ${txt}; y, por último, sorteo.`;
+    }
     if (f === 'baloncesto') return `Puntos: ${p.g} por ganar y ${p.p} por perder. Desempate: resultado entre ellos, diferencia, puntos a favor, juego limpio (menos tarjetas y menos faltas) y, por último, sorteo.`;
-    return `Puntos: ganar ${p.g}, empatar ${p.e}. Desempate: diferencia de gol, goles a favor, resultado entre ellos y juego limpio: menos tarjetas (amarilla 1, roja 3) y, si siguen iguales, menos faltas acumuladas. Al final, sorteo.`;
+    return `Puntos: ganar ${p.g}, empatar ${p.e}. Desempate: diferencia de gol, goles a favor, resultado entre ellos y juego limpio: menos tarjetas (${t.config.tarjetaAzul ? 'amarilla 1, azul 1,5, roja 3' : 'amarilla 1, roja 3'}) y, si siguen iguales, menos faltas acumuladas. Al final, sorteo.`;
   }
 
   function posicionesHTML(ctx) {
@@ -253,16 +263,17 @@
     if (sub === 'disciplina') {
       const susp = T.suspensiones(t);
       const conSusp = (t.config.amarillasSuspension || 0) > 0 || (t.config.fechasRoja || 0) > 0;
-      const l = js.filter(s => s.amarillas || s.rojas || (f === 'goles' && s.faltas)).map(s => Object.assign({ fpj: s.rojas * 3 + s.amarillas }, s)).sort((a, b) => b.fpj - a.fpj || b.faltas - a.faltas);
+      const l = js.filter(s => s.amarillas || s.azules || s.rojas || (f === 'goles' && s.faltas)).map(s => Object.assign({ fpj: s.rojas * 3 + (s.azules || 0) * 1.5 + s.amarillas }, s)).sort((a, b) => b.fpj - a.fpj || b.faltas - a.faltas);
       const cols = [['<span class="tarj a"></span>', s => s.amarillas], ['<span class="tarj r"></span>', s => s.rojas]];
+      if (t.config.tarjetaAzul) cols.splice(1, 0, ['<span class="tarj z"></span>', s => s.azules || 0]);
       if (f === 'goles') cols.push(['Faltas', s => s.faltas]);
       if (conSusp) cols.push(['', s => susp[s.id] && susp[s.id].pendientes > 0 ? '<span class="etq">Suspendido</span>' : (susp[s.id] && susp[s.id].amarillasAcum && t.config.amarillasSuspension ? `${susp[s.id].amarillasAcum}/${t.config.amarillasSuspension}` : '')]);
       let h = ranking(ctx, l, 'fpj', cols);
       const tb = T.tabla(t).slice().sort((a, b) => a.fp - b.fp || a.fa - b.fa);
-      h = `<div class="seccion">Juego limpio por equipo</div><div class="tabla-wrap"><table class="t"><thead><tr><th>#</th><th class="izq">Equipo</th><th><span class="tarj a"></span></th><th><span class="tarj r"></span></th><th>Faltas</th><th>Pts</th></tr></thead><tbody>${tb.map((x, i) => `<tr><td class="pos">${i + 1}</td><td class="izq"><div class="eqc">${ctx.escudo(x.eq, 20)}<span>${esc(ctx.nombreEq(x.eq))}</span></div></td><td>${x.am}</td><td>${x.ro}</td><td>${x.fa}</td><td class="pts">${x.fp}</td></tr>`).join('')}</tbody></table></div>
-        <p class="nota">Pts de juego limpio: amarilla 1, roja 3 (menos es mejor). Con igualdad, gana el que tenga menos faltas acumuladas. Es el último criterio de desempate de la tabla.</p>
+      h = `<div class="seccion">Juego limpio por equipo</div><div class="tabla-wrap"><table class="t"><thead><tr><th>#</th><th class="izq">Equipo</th><th><span class="tarj a"></span></th>${t.config.tarjetaAzul ? '<th><span class="tarj z"></span></th>' : ''}<th><span class="tarj r"></span></th><th>Faltas</th><th>Pts</th></tr></thead><tbody>${tb.map((x, i) => `<tr><td class="pos">${i + 1}</td><td class="izq"><div class="eqc">${ctx.escudo(x.eq, 20)}<span>${esc(ctx.nombreEq(x.eq))}</span></div></td><td>${x.am}</td>${t.config.tarjetaAzul ? `<td>${x.az}</td>` : ''}<td>${x.ro}</td><td>${x.fa}</td><td class="pts">${String(x.fp).replace('.', ',')}</td></tr>`).join('')}</tbody></table></div>
+        <p class="nota">Pts de juego limpio: amarilla 1, ${t.config.tarjetaAzul ? 'azul 1,5, ' : ''}roja 3 (menos es mejor).</p>
         <div class="seccion">Jugadores</div>` + h;
-      if (conSusp) h += `<p class="nota">Suspensión: roja = ${t.config.fechasRoja} fecha; cada ${t.config.amarillasSuspension} amarillas = 1 fecha.</p>`;
+      if (conSusp) h += `<p class="nota">Suspensión: roja = ${t.config.fechasRoja} fecha; ${t.config.tarjetaAzul && t.config.azulesSuspension ? 'cada ' + t.config.azulesSuspension + ' azules = 1 fecha; ' : ''}cada ${t.config.amarillasSuspension} amarillas = 1 fecha.</p>`;
       return h;
     }
     if (sub === 'figuras') {
@@ -293,6 +304,7 @@
     if (e.tipo === 'gol' || e.tipo === 'autogol') return ICO.balon;
     if (e.tipo === 'canasta' || e.tipo === 'tejo') return `<b style="font-family:var(--disp);color:var(--naranja)">+${e.valor || 0}</b>`;
     if (e.tipo === 'amarilla') return '<span class="tarj a"></span>';
+    if (e.tipo === 'azul') return '<span class="tarj z"></span>';
     if (e.tipo === 'roja') return '<span class="tarj r"></span>';
     if (e.tipo === 'tiempomuerto') return ICO.reloj;
     if (e.tipo === 'cambioarquero') return ICO.guante;
@@ -308,6 +320,7 @@
       case 'tejo': return e.rapido ? `<b>${e.valor} puntos</b>` : `<b>${({ 1: 'Mano', 3: 'Mecha', 6: 'Embocinada', 9: 'Moñona' })[e.valor] || '+' + e.valor}</b> ${e.jugador ? nj(e.jugador) : ''}`;
       case 'falta': return `Falta ${e.jugador ? nj(e.jugador) : ''}`;
       case 'amarilla': return `Amarilla ${nj(e.jugador)}`;
+      case 'azul': return `<b>Azul</b> ${nj(e.jugador)}${e.motivo === 'dobleamarilla' ? '<small>Doble amarilla</small>' : ''}`;
       case 'roja': return `<b>Roja</b> ${nj(e.jugador)}${e.motivo === 'dobleamarilla' ? '<small>Doble amarilla</small>' : ''}`;
       case 'tiempomuerto': return 'Tiempo muerto';
       case 'cambioarquero': return `Arquero: ${nj(e.jugador)}`;
@@ -325,6 +338,6 @@
   }
 
   const api = { FASE, RANGO, nombreFase, per, ordenados, fechaTxt, detalleSets, num, resultadoAjedrez, tarjetaPartido, subtablas, tablasHTML,
-    resultadoWO3x3, textoWO, posicionesHTML, llaveHTML, ranking, iconoEv, textoEv, lineaTiempo, notaPuntos };
+    resultadoWO3x3, textoWO, posicionesHTML, llaveHTML, ranking, iconoEv, textoEv, lineaTiempo, notaPuntos, nombreCriterio };
   global.Vistas = api;
 })(window);

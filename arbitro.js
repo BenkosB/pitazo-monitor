@@ -10,7 +10,7 @@
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const plug = (n) => (nativo && Cap.Plugins ? Cap.Plugins[n] : null);
   const AppP = plug('App'), Share = plug('Share'), Haptics = plug('Haptics'), Despierto = plug('KeepAwake');
-  const VERSION = '1.1.1';
+  const VERSION = '1.2.0';
   const CLAVE = 'pitazo_arbitro_v1';
   const CADA = 15000; // consulta de lo oficial mientras hay un partido abierto
 
@@ -35,6 +35,7 @@
     gol: { et: 'Gol', corto: 'Gol' },
     autogol: { et: 'Autogol', corto: 'AG' },
     amarilla: { et: 'Amarilla', corto: '' },
+    azul: { et: 'Azul', corto: '' },
     roja: { et: 'Roja', corto: '' },
     falta: { et: 'Falta', corto: 'F' },
     tiempomuerto: { et: 'T. muerto', corto: 'TM' }
@@ -123,13 +124,14 @@
   function resumen(eventos, p, numDe, cfg) {
     const per = cfg.periodos || 2;
     const r = {};
-    for (const eq of [p.local, p.visita]) r[eq] = { goles: 0, golNums: [], amarillas: [], rojas: [], faltas: {}, tm: 0 };
+    for (const eq of [p.local, p.visita]) r[eq] = { goles: 0, golNums: [], amarillas: [], azules: [], rojas: [], faltas: {}, tm: 0 };
     for (const e of eventos) {
       const eq = e.equipo; if (!r[eq]) continue;
       const otro = eq === p.local ? p.visita : p.local;
       if (e.tipo === 'gol') { r[eq].goles++; r[eq].golNums.push(numDe(e)); }
       else if (e.tipo === 'autogol') { r[otro].goles++; r[otro].golNums.push('AG'); }
       else if (e.tipo === 'amarilla') r[eq].amarillas.push(numDe(e));
+      else if (e.tipo === 'azul') r[eq].azules.push(numDe(e));
       else if (e.tipo === 'roja') r[eq].rojas.push(numDe(e));
       else if (e.tipo === 'falta') { const k = Math.min(e.tiempo || e.periodo || 1, per); r[eq].faltas[k] = (r[eq].faltas[k] || 0) + 1; }
       else if (e.tipo === 'tiempomuerto') r[eq].tm++;
@@ -143,12 +145,13 @@
     const of = resumen(p.eventos || [], p, numOf, cfg);
     const mia = resumen(libreta().notas.map(n => ({ tipo: n.tipo, equipo: n.equipo, tiempo: n.periodo })), p, () => null, cfg);
     // En la libreta el número es el anotado (puede no estar inscrito).
-    for (const eq of [p.local, p.visita]) { mia[eq].golNums = []; mia[eq].amarillas = []; mia[eq].rojas = []; }
+    for (const eq of [p.local, p.visita]) { mia[eq].golNums = []; mia[eq].amarillas = []; mia[eq].azules = []; mia[eq].rojas = []; }
     for (const n of libreta().notas) {
       const otro = n.equipo === p.local ? p.visita : p.local;
       if (n.tipo === 'gol') mia[n.equipo].golNums.push(n.numero);
       else if (n.tipo === 'autogol') mia[otro].golNums.push('AG');
       else if (n.tipo === 'amarilla') mia[n.equipo].amarillas.push(n.numero);
+      else if (n.tipo === 'azul') mia[n.equipo].azules.push(n.numero);
       else if (n.tipo === 'roja') mia[n.equipo].rojas.push(n.numero);
     }
     const filas = [];
@@ -158,6 +161,7 @@
       filas.push({ eq, que: 'Goles', mia: a.goles, of: b.goles, ok: a.goles === b.goles });
       if (a.golNums.length || b.golNums.length) filas.push({ eq, que: 'Goles de', mia: lista(a.golNums) || '—', of: lista(b.golNums) || '—', ok: lista(a.golNums) === lista(b.golNums), sub: true });
       filas.push({ eq, que: 'Amarillas', mia: lista(a.amarillas) || '—', of: lista(b.amarillas) || '—', ok: lista(a.amarillas) === lista(b.amarillas) });
+      if (cfg.tarjetaAzul) filas.push({ eq, que: 'Azules', mia: lista(a.azules) || '—', of: lista(b.azules) || '—', ok: lista(a.azules) === lista(b.azules) });
       filas.push({ eq, que: 'Rojas', mia: lista(a.rojas) || '—', of: lista(b.rojas) || '—', ok: lista(a.rojas) === lista(b.rojas) });
       for (let k = 1; k <= per; k++) filas.push({ eq, que: 'Faltas ' + nombrePeriodo(k, cfg), mia: a.faltas[k] || 0, of: b.faltas[k] || 0, ok: (a.faltas[k] || 0) === (b.faltas[k] || 0) });
       filas.push({ eq, que: 'T. muertos', mia: a.tm, of: b.tm, ok: a.tm === b.tm });
@@ -312,9 +316,10 @@
       return `<section class="mitad" aria-label="${esc(nombreEq(eq))}">
         <div class="mitad-cab">${escudo(eq, 34)}<span class="nom">${esc(nombreEq(eq))}</span><span class="gol" aria-label="Goles en tu libreta">${goles}</span></div>
         <div class="faltas ${fal >= lim ? 'lleno' : ''}">Faltas ${esc(nombrePeriodo(per, cfg))}: ${dots} <b style="color:var(--texto)">${fal}</b>${fal > lim ? ' (+' + (fal - lim) + ')' : ''}<span style="margin-left:auto">TM: <b style="color:var(--texto)">${tm}</b></span></div>
-        <div class="botonera">
+        <div class="botonera ${cfg.tarjetaAzul ? 'cuatro' : ''}">
           <button class="ba gol" data-a="gol|${esc(eq)}">${ICO.balon}Gol</button>
           <button class="ba ama" data-a="amarilla|${esc(eq)}"><span class="mk"></span>Amarilla</button>
+          ${cfg.tarjetaAzul ? `<button class="ba azu" data-a="azul|${esc(eq)}"><span class="mk"></span>Azul</button>` : ''}
           <button class="ba roj" data-a="roja|${esc(eq)}"><span class="mk"></span>Roja</button>
           <button class="ba" data-a="falta|${esc(eq)}">${ICO.mano}Falta</button>
           <button class="ba" data-a="autogol|${esc(eq)}">${ICO.balon}Autogol</button>
@@ -346,7 +351,7 @@
   }
   function chip(n) {
     const tp = TIPOS[n.tipo] || { corto: n.tipo };
-    const mk = n.tipo === 'amarilla' ? '<span class="mk" style="background:var(--amarilla)"></span>' : n.tipo === 'roja' ? '<span class="mk" style="background:var(--rojo)"></span>' : '';
+    const mk = n.tipo === 'amarilla' ? '<span class="mk" style="background:var(--amarilla)"></span>' : n.tipo === 'azul' ? '<span class="mk" style="background:var(--azul)"></span>' : n.tipo === 'roja' ? '<span class="mk" style="background:var(--rojo)"></span>' : '';
     const quien = n.numero != null && n.numero !== '' ? '#' + esc(n.numero) : '';
     return `<button class="nt" data-nota="${esc(n.id)}">${mk}${esc(tp.corto)} ${quien} <small>${esc(n.min)}</small></button>`;
   }
@@ -358,7 +363,7 @@
     const js = (e.jugadores || []).slice().sort((a, b) => (a.numero == null ? 999 : a.numero) - (b.numero == null ? 999 : b.numero));
     const presentes = js.filter(j => !conv || conv.has(j.id)), otros = js.filter(j => conv && !conv.has(j.id));
     const boton = (j, aus) => `<button class="num ${aus ? 'aus' : ''} ${sus.has(j.id) ? 'sus' : ''}" data-j="${esc(j.id)}"><b>${j.numero == null ? '–' : esc(j.numero)}</b><span>${esc(j.nombre.split(' ')[0])}${sus.has(j.id) ? ' · susp.' : ''}</span></button>`;
-    const titulo = { gol: 'Gol de', autogol: 'Autogol de', amarilla: 'Amarilla a', roja: 'Roja a', falta: 'Falta de', tiempomuerto: 'Tiempo muerto de' }[tipo];
+    const titulo = { gol: 'Gol de', autogol: 'Autogol de', amarilla: 'Amarilla a', azul: 'Azul a', roja: 'Roja a', falta: 'Falta de', tiempomuerto: 'Tiempo muerto de' }[tipo];
     if (tipo === 'tiempomuerto') { registrar(tipo, eq, null, null); return; }
     abrirHoja(`<h3>${esc(titulo)} ${esc(nombreEq(eq))}</h3>
       <p class="nota" style="margin:0">Toca el número del jugador.</p>
@@ -454,7 +459,7 @@
     const evs = (p.eventos || []).filter(e => TIPOS[e.tipo] || e.tipo === 'canasta').slice().sort((a, b) => (a.tiempo - b.tiempo) || ((a.seg || 0) - (b.seg || 0)));
     h += `<div class="tarjeta"><h2>Anotaciones oficiales</h2>${evs.length ? evs.map(e => {
       const j = jugadorDe(e.equipo, e.jugador);
-      const mk = e.tipo === 'amarilla' ? '<span class="mk" style="background:var(--amarilla)"></span>' : e.tipo === 'roja' ? '<span class="mk" style="background:var(--rojo)"></span>' : '<span class="mk"></span>';
+      const mk = e.tipo === 'amarilla' ? '<span class="mk" style="background:var(--amarilla)"></span>' : e.tipo === 'azul' ? '<span class="mk" style="background:var(--azul)"></span>' : e.tipo === 'roja' ? '<span class="mk" style="background:var(--rojo)"></span>' : '<span class="mk"></span>';
       return `<div class="ev"><span class="min">${esc(nombrePeriodo(e.tiempo || 1, cfg))} ${esc(mmss(e.seg || 0))}</span>${mk}<span><b>${esc((TIPOS[e.tipo] || { et: e.tipo }).et)}</b> ${j ? (j.numero != null ? '#' + esc(j.numero) + ' ' : '') + esc(j.nombre) : ''} <small class="nota">${esc(nombreEq(e.equipo))}</small></span></div>`;
     }).join('') : '<p class="nota">Todavía no hay anotaciones.</p>'}</div>`;
     $vista.innerHTML = h;

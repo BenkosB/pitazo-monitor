@@ -205,7 +205,7 @@ table.t tr.clasif td.pos { color: var(--verde); box-shadow: inset 3px 0 0 var(--
 .leyenda { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--tinta-2); margin: 8px 2px; }
 .leyenda span::before { content: ''; display: inline-block; width: 14px; height: 3px; background: var(--acento); vertical-align: middle; margin-right: 6px; border-radius: 2px; }
 .tarj { display: inline-block; width: 11px; height: 15px; border-radius: 2px; vertical-align: -2px; margin-right: 3px; }
-.tarj.a { background: var(--amarilla); } .tarj.r { background: var(--rojo); }
+.tarj.a { background: var(--amarilla); } .tarj.r { background: var(--rojo); } .tarj.z { background: var(--azul); }
 .etq { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: var(--rojo); color: #fff; text-transform: uppercase; letter-spacing: .5px; vertical-align: 1px; }
 .etq.az { background: rgba(77, 141, 255, .2); color: var(--azul-2); } .etq.ve { background: rgba(31, 209, 122, .18); color: var(--verde); } .etq.na { background: rgba(255, 90, 31, .2); color: var(--acento-2); }
 
@@ -413,6 +413,7 @@ textarea { width: 100%; box-sizing: border-box; background: var(--campo); color:
 .chips-j .tj { display: inline-block; width: 9px; height: 12px; border-radius: 2px; vertical-align: -1px; margin-right: 2px; }
 .chips-j .tj.am { background: #ffd400; }
 .chips-j .tj.ro { background: #ff3d52; }
+.chips-j .tj.az { background: #4d8dff; }
 .chips-j .susp-d { color: #ff6b7d; }
 
 /* 2.9: convocatoria, planilla e imagen de la jornada */
@@ -457,3 +458,14 @@ details.tarjeta[open] > summary { margin-bottom: 8px; }
 .aviso-arq svg { width: 18px; height: 18px; flex: none; }
 .ret { color: #ff8f8f; font-weight: 700; }
 table.t tr.retirado td { opacity: .55; }
+
+/* 2.12: orden de desempate y tres tarjetas */
+.mini-acc.tres { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.mini-acc.tres .acc { flex-direction: column; gap: 3px; font-size: 13px; padding: 6px 2px; min-height: 52px; }
+.ord-des { list-style: none; margin: 0 0 10px; padding: 0; counter-reset: od; }
+.ord-des li { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 2px 4px 2px 12px; border-bottom: 1px solid var(--linea); }
+.ord-des li span { flex: 1; min-width: 0; }
+.ord-des li.on::before { counter-increment: od; content: counter(od) '.'; color: var(--acento-2); font-weight: 700; min-width: 18px; }
+.ord-des li:not(.on) { opacity: .55; }
+.ord-des button { min-width: 44px; min-height: 44px; border: 0; background: none; color: var(--tinta); font-size: 18px; }
+.ord-des button:disabled { opacity: .25; }
