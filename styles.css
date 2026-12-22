@@ -511,3 +511,9 @@ table.t tr.retirado td { opacity: .55; }
 .alin li small { color: var(--tinta-2); white-space: nowrap; }
 .tit-fila { display: flex; align-items: center; gap: 10px; min-height: 48px; }
 .tit-fila b { flex: 1; min-width: 0; }
+
+.hist-dl { margin: 10px 0; display: grid; gap: 6px; }
+.hist-dl div { display: flex; gap: 10px; }
+.hist-dl dt { flex: 0 0 122px; color: var(--tinta-2); }
+.hist-dl dd { margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 700; }
+.nota a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }

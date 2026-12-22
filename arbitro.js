@@ -10,7 +10,7 @@
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const plug = (n) => (nativo && Cap.Plugins ? Cap.Plugins[n] : null);
   const AppP = plug('App'), Share = plug('Share'), Haptics = plug('Haptics'), Despierto = plug('KeepAwake');
-  const VERSION = '1.3.0';
+  const VERSION = '1.3.1';
   const CLAVE = 'pitazo_arbitro_v1';
   const CADA = 15000; // consulta de lo oficial mientras hay un partido abierto
 
@@ -229,7 +229,7 @@
     h += `<button class="btn oro ancho" id="agregar" style="margin-top:8px">${ICO.mas} Agregar link de árbitro</button>
       <p class="nota centro" style="margin:20px 0 6px">Tema de la pantalla (el claro se lee mejor al sol)</p>
       <div class="fila">${window.Tema.OPCIONES.map(([k, n]) => `<button class="btn ${window.Tema.leer() === k ? 'oro' : ''}" data-tema-op="${k}" style="font-size:15px;padding:8px">${n}</button>`).join('')}</div>
-      <p class="nota centro" style="margin-top:18px">Pitazo Árbitro ${VERSION}</p>`;
+      <p class="nota centro" style="margin-top:18px">Pitazo Árbitro ${VERSION} · <a href="https://benkosb.github.io/pitazo-monitor/privacidad.html" target="_blank" rel="noopener noreferrer">Política de privacidad</a></p>`;
     $vista.innerHTML = h;
     $('#agregar').onclick = hojaAgregar;
     $$('[data-tema-op]').forEach(b => { b.onclick = () => { window.Tema.fijar(b.dataset.temaOp); render(); }; });

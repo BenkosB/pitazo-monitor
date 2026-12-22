@@ -6,7 +6,7 @@
   const T = window.Torneo, ES = window.Escudos, Nube = window.Nube, V = window.Vistas, DP = window.Deportes, TJ = window.Tarjeta, Envivo = window.Envivo, QR = window.qrcode;
   const Cap = window.Capacitor;
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
-  const VERSION = '3.0.0';
+  const VERSION = '3.1.0';
   const AppP = nativo && Cap.Plugins ? Cap.Plugins.App : null;
   const Share = nativo && Cap.Plugins ? Cap.Plugins.Share : null;
   const FS = nativo && Cap.Plugins ? Cap.Plugins.Filesystem : null;
@@ -385,7 +385,8 @@
       <div class="tarjeta"><b>¿Eres delegado de un equipo?</b><p class="nota" style="margin:2px 0 8px">Pega el link que te envió el organizador para ver tu equipo y pedir cambios de nómina.</p>
         <div class="fila-btns"><input class="entrada" id="lnkDlg" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Link o código del delegado" style="flex:1;min-width:0"><button class="btn suave" id="irDlg">Entrar</button></div></div>
       <button class="tarjeta acceso-not" id="verNoticias"><span class="ico-not">${ICO.noticia}</span><div><b>Noticias deportivas</b><span>Locales, regionales, nacionales y mundiales</span></div>${ICO.chev}</button>
-      ${l.length ? `<div class="seccion">Torneos que sigues</div><div class="lista-eq">${l.map(x => `<button class="eq-fila" data-cod="${esc(x.c)}"><div class="nom"><b>${esc(x.n || x.c)}</b><span>${esc(x.c)}</span></div>${ICO.chev}</button>`).join('')}</div>` : ''}`;
+      ${l.length ? `<div class="seccion">Torneos que sigues</div><div class="lista-eq">${l.map(x => `<button class="eq-fila" data-cod="${esc(x.c)}"><div class="nom"><b>${esc(x.n || x.c)}</b><span>${esc(x.c)}</span></div>${ICO.chev}</button>`).join('')}</div>` : ''}
+      <p class="nota" style="text-align:center;margin-top:16px"><a href="${WEB}privacidad.html" target="_blank" rel="noopener noreferrer">Política de privacidad</a></p>`;
     const inp = $('#cod');
     inp.oninput = () => {
       let v = inp.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);

@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const T = window.Torneo, ES = window.Escudos, PL = window.Planilla, V = window.Vistas, DP = window.Deportes, Tarjeta = window.Tarjeta, Tema = window.Tema, Envivo = window.Envivo, Cronica = window.Cronica, Medios = window.Medios;
+  const T = window.Torneo, ES = window.Escudos, PL = window.Planilla, V = window.Vistas, DP = window.Deportes, Tarjeta = window.Tarjeta, Tema = window.Tema, Envivo = window.Envivo, Cronica = window.Cronica, Medios = window.Medios, Excel = window.Excel, Historial = window.Historial;
   const Cap = window.Capacitor;
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const plug = (n) => (nativo && Cap.Plugins ? Cap.Plugins[n] : null);
@@ -126,7 +126,7 @@
 
   // ---------- Monitor en vivo (publicación en el servidor) ----------
   const MONITOR_URL = 'https://benkosb.github.io/pitazo-monitor/';
-  const VERSION = '3.0.0';
+  const VERSION = '3.1.0';
   const Nube = window.Nube;
   let tPub = null, pubEnCurso = false, pubPendiente = false;
   const estadoPub = { ok: null, txt: '', hora: 0 };
@@ -526,6 +526,7 @@
       <label class="campo">Municipio<input id="pfMun" maxlength="80" value="${esc(pf.municipio)}" placeholder="Ej.: Quimbaya, Quindío"></label>
       <label class="campo">Institución, club o barrio<input id="pfIns" maxlength="120" value="${esc(pf.institucion)}" placeholder="Ej.: IE Simón Bolívar"></label>
       <label class="check-fila"><input type="checkbox" id="pfAcep" ${pf.acepto ? 'checked' : ''}><span>Autorizo el tratamiento de estos datos (Ley 1581 de 2012) solo para administrar Pitazo y que su creador me contacte por temas de la app. Puedo pedir que los corrijan o borren.</span></label>
+      <p class="nota"><a href="https://benkosb.github.io/pitazo-monitor/privacidad.html" target="_blank" rel="noopener noreferrer">Política de privacidad</a></p>
       <p class="nota" id="pfEst" role="status"></p>
       <button class="btn naranja ancho" id="pfOk">${obligatorio ? 'Continuar' : 'Guardar'}</button>
       ${obligatorio ? '' : '<button class="btn claro ancho" id="pfNo" style="margin-top:8px">Cancelar</button>'}</div>`;
@@ -1480,6 +1481,7 @@
     else if (arriba && arriba.tipo === 'partido') { vistaPartido(arriba.id); const p = partido(arriba.id); enVivo = !!(p && p.estado === 'envivo'); }
     else if (arriba && arriba.tipo === 'nuevo') vistaBienvenida(true);
     else if (arriba && arriba.tipo === 'noticias') vistaNoticiasTorneo();
+    else if (arriba && arriba.tipo === 'historial') vistaHistorial();
     else if (nav.tab === 'partidos') vistaPartidos();
     else if (nav.tab === 'tabla') vistaTablas();
     else if (nav.tab === 'equipos') vistaEquipos();
@@ -3800,12 +3802,17 @@
         <p class="nota" style="margin:0 0 10px">Guarda una copia del torneo (por WhatsApp, Drive o correo) para no perderlo si cambias de celular.</p>
         <div class="fila-btns"><button class="btn" id="exp">Exportar</button><button class="btn suave" id="imp">Importar</button></div>
       </div>
+      <div class="tarjeta" data-sec="app"><h2>Excel</h2>
+        <p class="nota" style="margin:0 0 10px">Posiciones, partidos, jugadores y jugadas en un archivo .xlsx. No lleva celulares, correos ni fotos.</p>
+        <button class="btn ancho" id="expXls">${ICO.compartir} Exportar a Excel</button>
+      </div>
       <div class="tarjeta" data-sec="torneo"><h2>Torneos</h2>
         ${otros.map(o => `<button class="eq-fila" data-t="${esc(o.id)}" style="margin-bottom:8px">${DP.icono(o.deporte, 26)}<div class="nom"><b>${esc(o.nombre)}</b><span>${esc(DP.deporte(o.deporte).nombre)} · ${o.equipos.length} ${DP.etiquetas(o).varios}</span></div>${ICO.chev}</button>`).join('')}
         <div class="fila-btns"><button class="btn suave" id="nuevoT">${ICO.mas} Nuevo torneo</button>${t.monitor && t.monitor.admin ? '' : `<button class="btn rojo" id="delT">${ICO.borrar} Borrar este</button>`}</div>
+        <button class="btn suave ancho" id="verHist" style="margin-top:8px">Historial de torneos</button>
         <button class="btn suave ancho" id="abrirAdm" style="margin-top:8px">${ICO.llave} Abrir con código de administrador</button>
       </div>
-      <p class="nota" style="text-align:center">Pitazo · ${t.monitor && t.monitor.activo ? 'este torneo se sincroniza con el servidor de Pitazo.' : 'tus datos se guardan solo en este celular.'}</p>`;
+      <p class="nota" style="text-align:center">Pitazo · ${t.monitor && t.monitor.activo ? 'este torneo se sincroniza con el servidor de Pitazo.' : 'tus datos se guardan solo en este celular.'}<br><a href="https://benkosb.github.io/pitazo-monitor/privacidad.html" target="_blank" rel="noopener noreferrer">Política de privacidad</a></p>`;
 
     const verSec = (k) => {
       ajSec = AJ_SEC.some(x => x[0] === k) ? k : 'torneo';
@@ -3878,6 +3885,8 @@
       } catch (err) { est.textContent = '✗ ' + err.message; }
     };
     $('#exp').onclick = exportar;
+    $('#expXls').onclick = exportarExcel;
+    $('#verHist').onclick = () => abrir({ tipo: 'historial' });
     pintarEstadoPub();
     if ($('#monOn')) $('#monOn').onclick = async () => { $('#monOn').disabled = true; $('#monOn').textContent = 'Publicando…'; await activarMonitor(t); };
     if ($('#monShare')) $('#monShare').onclick = () => compartirMonitor(t);
@@ -3948,6 +3957,49 @@
         if (!(await compartirArchivoWeb(blob, nombre, 'application/json', 'Respaldo de ' + t.nombre))) descargar(URL.createObjectURL(blob), nombre);
       }
     } catch (err) { if (!/cancel|abort/i.test(String(err && (err.message || err.name)))) toast('No se pudo exportar: ' + (err && err.message)); }
+  }
+
+  // Excel con posiciones, partidos, jugadores y jugadas. No lleva celulares, correos ni fotos.
+  async function exportarExcel() {
+    const t = torneo();
+    if (!t.partidos.length) { toast('Primero genera el calendario: aún no hay nada que exportar.'); return; }
+    let bytes;
+    try { bytes = Excel.libro(Excel.hojasTorneo(t, V.nombreFase)); } catch (e) { toast('No se pudo armar el Excel.'); return; }
+    const nombre = 'pitazo-' + (t.nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 40) || 'torneo') + '-' + new Date().toISOString().slice(0, 10) + '.xlsx';
+    await compartirArchivo(bytes, nombre, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Datos de ' + t.nombre);
+  }
+
+  // ---------- Historial entre torneos ----------
+  let histDep = null;
+  function vistaHistorial() {
+    const deps = DP.ORDEN.filter(d => db.torneos.some(t => t.deporte === d));
+    const act = torneo();
+    if (deps.indexOf(histDep) < 0) histDep = act ? act.deporte : deps[0];
+    cabecera('Historial', 'Torneos guardados aquí');
+    const r = Historial.resumen(db.torneos, histDep), m = r.metrica;
+    const tor = (id) => db.torneos.find(t => t.id === id);
+    const nom = (t, id) => { const e = t.equipos.find(x => x.id === id); return e ? e.nombre : ''; };
+    const esc1 = (ref, tam) => { const t = tor(ref.t), e = t && t.equipos.find(x => x.id === ref.eq); return e ? ES.html(e, tam) : ''; };
+    const E = DP.etiquetas(tor(r.torneos[0].id));
+    const fila = (pos, ref, nombre, sub, vals) => `<tr><td class="pos">${pos}</td><td class="izq"><div class="eqc">${esc1(ref, 22)}<span>${esc(nombre)}${sub ? `<small class="nota" style="display:block;margin:0">${esc(sub)}</small>` : ''}</span></div></td>${vals.map((v, i) => `<td${i === vals.length - 1 ? ' class="pts"' : ''}>${v}</td>`).join('')}</tr>`;
+    let h = deps.length > 1 ? `<div class="subtabs">${deps.map(d => `<button class="chip ${d === histDep ? 'on' : ''}" data-hd="${d}">${esc(DP.deporte(d).nombre)}</button>`).join('')}</div>` : '';
+    h += r.torneos.map(x => {
+      const t = tor(x.id), anio = x.fecha ? new Date(x.fecha).toLocaleDateString('es-CO', { month: 'long', year: 'numeric' }) : '';
+      const lin = [];
+      if (x.campeon) lin.push(['Campeón', nom(t, x.campeon)]);
+      if (x.subcampeon) lin.push(['Subcampeón', nom(t, x.subcampeon)]);
+      if (x.mejores) lin.push([x.mejores.titulo, x.mejores.jugadores.slice(0, 3).map(j => j.nombre).join(', ') + (x.mejores.jugadores.length > 3 ? ' y ' + (x.mejores.jugadores.length - 3) + ' más' : '') + ' (' + x.mejores.valor + ')']);
+      return `<div class="tarjeta" data-hist="${esc(x.id)}"><div style="display:flex;gap:12px;align-items:center">${x.campeon ? esc1({ t: x.id, eq: x.campeon }, 44) : DP.icono(t.deporte, 36)}
+        <div style="flex:1;min-width:0"><b>${esc(x.nombre)}</b><div class="nota" style="margin:0">${esc([anio, x.campeon ? 'Terminado' : x.jugados + ' de ' + x.partidos + ' partidos'].filter(Boolean).join(' · '))}</div></div></div>
+        ${lin.length ? `<dl class="hist-dl">${lin.map(l => `<div><dt>${esc(l[0])}</dt><dd>${esc(l[1])}</dd></div>`).join('')}</dl>` : ''}
+        <button class="btn suave ancho" data-ht="${esc(x.id)}">Abrir torneo</button></div>`;
+    }).join('');
+    h += `<div class="seccion">${E.Varios} en todos los torneos</div><div class="tabla-wrap"><table class="t"><thead><tr><th></th><th class="izq">${E.Uno}</th><th>Torneos</th><th>PJ</th><th>PG</th><th>Títulos</th></tr></thead><tbody>${r.equipos.slice(0, 30).map((x, i) => fila(i + 1, x.ref, x.nombre, '', [x.torneos, x.pj, x.pg, x.titulos])).join('')}</tbody></table></div>`;
+    if (r.jugadores.length) h += `<div class="seccion">Jugadores en todos los torneos</div><div class="tabla-wrap"><table class="t"><thead><tr><th></th><th class="izq">Jugador</th><th>Torneos</th><th>Figura</th><th>${esc(m[1])}</th></tr></thead><tbody>${r.jugadores.slice(0, 30).map((x, i) => fila(i + 1, x.ref, x.nombre, x.equipos.join(', '), [x.torneos, x.mvp, x.valor])).join('')}</tbody></table></div>`;
+    h += '<p class="nota">Se juntan por el nombre: si alguien aparece escrito distinto en dos torneos sale dos veces, y dos personas con el mismo nombre en torneos distintos salen como una. Solo cuenta los torneos guardados en este dispositivo.</p>';
+    $view.innerHTML = h;
+    $$('[data-hd]').forEach(b => { b.onclick = () => { histDep = b.dataset.hd; render(); }; });
+    $$('[data-ht]').forEach(b => { b.onclick = () => { db.actual = b.dataset.ht; histDep = null; guardar(); programarRecoger(500); programarSinc(500); ir('inicio'); }; });
   }
 
   function validarTorneo(t) {

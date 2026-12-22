@@ -142,3 +142,4 @@ body.libreta #vista { overflow: hidden; padding: 0; display: flex; flex-directio
 [data-tema=claro] .btn.oro { background: #f2b705; }
 [data-tema=claro] .ba.gol { background: #0a7342; color: #fff; }
 [data-tema=claro] .mk { box-shadow: 0 0 0 1px rgba(13, 20, 32, .35); }
+.nota a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
