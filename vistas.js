@@ -6,9 +6,9 @@
 
   const T = global.Torneo, D = global.Deportes;
 
-  const FASE = { liga: 'Todos contra todos', dieciseisavos: 'Dieciseisavos', octavos: 'Octavos de final', cuartos: 'Cuartos de final',
+  const FASE = { liga: 'Todos contra todos', treintaidosavos: 'Treintaidosavos', dieciseisavos: 'Dieciseisavos', octavos: 'Octavos de final', cuartos: 'Cuartos de final',
     semi: 'Semifinal', tercero: 'Tercer puesto', final: 'Final' };
-  const RANGO = { liga: 0, dieciseisavos: 1, octavos: 2, cuartos: 3, semi: 4, tercero: 5, final: 6 };
+  const RANGO = { liga: 0, treintaidosavos: 0.5, dieciseisavos: 1, octavos: 2, cuartos: 3, semi: 4, tercero: 5, final: 6 };
 
   const ICO = {
     balon: '<svg class="balon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8l3.5 2.5-1.3 4h-4.4l-1.3-4z" fill="currentColor"/></svg>',
@@ -20,7 +20,7 @@
 
   function nombreFase(p) {
     if (p.fase === 'liga') return (p.grupo ? 'Grupo ' + p.grupo + ' · ' : '') + (p.suizo ? 'Ronda ' : 'Jornada ') + p.jornada;
-    return FASE[p.fase] + (['dieciseisavos', 'octavos', 'cuartos', 'semi'].indexOf(p.fase) >= 0 ? ' ' + p.jornada : '');
+    return FASE[p.fase] + (['treintaidosavos', 'dieciseisavos', 'octavos', 'cuartos', 'semi'].indexOf(p.fase) >= 0 ? ' ' + p.jornada : '');
   }
 
   // Etiqueta del periodo: 1T/2T y PR (goles), 1C…4C y PR (baloncesto), Set n (voleibol).
@@ -62,15 +62,20 @@
     return p.ajedrez === '1-0' ? '1 - 0' : p.ajedrez === '0-1' ? '0 - 1' : p.ajedrez === 'tablas' ? '½ - ½' : 'vs';
   }
 
+  function resultadoWO3x3(p) { return p.wo === 'ambos' ? '0 - 0' : p.wo === p.visita ? 'W - 0' : '0 - W'; }
+  function textoWO(ctx, p) { return p.wo === 'ambos' ? 'No se presentó ninguno' : 'No se presentó ' + ctx.nombreEq(p.wo); }
+
   // Tarjeta de un partido. attr: nombre del atributo con el id (data-partido, data-ver, data-editar).
   function tarjetaPartido(ctx, p, attr, extraClase) {
     const t = ctx.t, esc = ctx.esc;
     const m = T.marcador(p, t);
     const g = T.ganador(p, t);
-    const res = p.estado === 'pendiente' ? 'vs' : fam(t) === 'ajedrez' ? resultadoAjedrez(p) : `${m[p.local]} - ${m[p.visita]}`;
-    const est = p.estado === 'envivo' ? '● En juego' : p.estado === 'finalizado' ? 'Final' : nombreFase(p);
+    const res = p.estado === 'pendiente' ? 'vs' : p.wo && t.deporte === 'basket3x3' ? resultadoWO3x3(p) : fam(t) === 'ajedrez' ? resultadoAjedrez(p) : `${m[p.local]} - ${m[p.visita]}`;
+    const est = p.estado === 'envivo' ? '● En juego' : p.estado === 'finalizado' ? (p.wo ? 'W.O.' : 'Final') : p.aplazado ? 'Aplazado' : nombreFase(p);
     let sub = '';
-    if (p.penales && p.desempate) sub = `<div class="pen">Pasa por desempate</div>`;
+    if (p.anulado) sub = '<div class="pen">Anulado</div>';
+    else if (p.wo && fam(t) !== 'ajedrez') sub = p.wo === 'ambos' ? '<div class="pen">Faltaron ambos</div>' : '';
+    else if (p.penales && p.desempate) sub = `<div class="pen">Pasa por desempate</div>`;
     else if (p.penales) sub = `<div class="pen">Penales ${p.penales[p.local]}-${p.penales[p.visita]}</div>`;
     else if (fam(t) === 'voleibol' && p.estado !== 'pendiente') sub = `<div class="pen">${esc(detalleSets(t, p))}</div>`;
     else if (fam(t) === 'ajedrez' && p.estado === 'finalizado' && p.wo) sub = '<div class="pen">No se presentó</div>';
@@ -96,9 +101,9 @@
 
   function tablaHTML(ctx, filas, corte) {
     const t = ctx.t, esc = ctx.esc, f = fam(t);
-    const eqc = (id) => `<td class="izq"><div class="eqc">${ctx.escudo(id, 22)}<span>${esc(ctx.nombreEq(id))}</span></div></td>`;
+    const eqc = (id) => `<td class="izq"><div class="eqc">${ctx.escudo(id, 22)}<span>${(t.equipos.find(e => e.id === id) || {}).retirado ? '<small class="ret">Retirado</small> ' : ''}${esc(ctx.nombreEq(id))}</span></div></td>`;
     const quien = D.etiquetas(t).Uno;
-    const clase = (x) => `${corte ? (x.pos <= corte ? 'clasif' : 'fuera') : ''} ${corte && x.pos === corte && filas.length > corte ? 'corte' : ''}`;
+    const clase = (x) => x.retirado ? 'retirado' : `${corte ? (x.pos <= corte ? 'clasif' : 'fuera') : ''} ${corte && x.pos === corte && filas.length > corte ? 'corte' : ''}`;
     let cab, fila;
     if (f === 'ajedrez') {
       cab = '<th>PJ</th><th>G</th><th>T</th><th>P</th><th>Pts</th><th>Bu-1</th><th>Bu</th><th>SB</th>';
@@ -320,6 +325,6 @@
   }
 
   const api = { FASE, RANGO, nombreFase, per, ordenados, fechaTxt, detalleSets, num, resultadoAjedrez, tarjetaPartido, subtablas, tablasHTML,
-    posicionesHTML, llaveHTML, ranking, iconoEv, textoEv, lineaTiempo, notaPuntos };
+    resultadoWO3x3, textoWO, posicionesHTML, llaveHTML, ranking, iconoEv, textoEv, lineaTiempo, notaPuntos };
   global.Vistas = api;
 })(window);

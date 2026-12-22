@@ -5,7 +5,7 @@
   'use strict';
   const enNode = typeof module !== 'undefined' && module.exports;
   const T = enNode ? require('./torneo.js') : global.Torneo, D = enNode ? require('./deportes.js') : global.Deportes;
-  const FASES = { dieciseisavos: 'los dieciseisavos de final', octavos: 'los octavos de final', cuartos: 'los cuartos de final', semi: 'la semifinal', tercero: 'el partido por el tercer puesto', final: 'la gran final' };
+  const FASES = { treintaidosavos: 'los treintaidosavos de final', dieciseisavos: 'los dieciseisavos de final', octavos: 'los octavos de final', cuartos: 'los cuartos de final', semi: 'la semifinal', tercero: 'el partido por el tercer puesto', final: 'la gran final' };
 
   function hash(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
   const elegir = (lista, semilla) => lista[hash(semilla) % lista.length];
@@ -29,7 +29,7 @@
     const m = T.marcador(p, t);
     return JSON.stringify([p.estado, m[p.local], m[p.visita], p.penales || null, p.mvp || null, p.ajedrez || null, !!p.wo, p.setsManual || null,
       p.eventos.filter(e => ['gol', 'autogol', 'roja', 'canasta', 'tejo'].indexOf(e.tipo) >= 0).map(e => [e.tipo, e.equipo, e.jugador || '', e.valor || 0]),
-      nEq(t, p.local), nEq(t, p.visita)]);
+      nEq(t, p.local), nEq(t, p.visita)].concat(p.wo && p.wo !== true ? [p.wo, !!p.porRetiro] : []));
   }
 
   function contexto(t, p) {
@@ -57,6 +57,12 @@
       else if (p.wo) titulo = NG + ' gana por no presentación de ' + NP;
       else titulo = NG + ' vence a ' + NP + (g === L ? ' con blancas' : ' con negras');
       entrada = contexto(t, p) + ', ' + (p.ajedrez === 'tablas' ? 'la partida entre ' + NL + ' (blancas) y ' + NV + ' (negras) terminó en tablas' + (g ? ' y ' + NG + ' pasa por desempate' : '') : NG + ' se llevó el punto ante ' + NP) + '.';
+    } else if (p.wo === 'ambos') {
+      titulo = 'No se jugó ' + NL + ' - ' + NV + ': no se presentó ningún equipo';
+      entrada = contexto(t, p) + ', ni ' + NL + ' ni ' + NV + ' se presentaron y los dos pierden por W.O.';
+    } else if (p.wo && p.porRetiro) {
+      titulo = NG + ' suma los puntos por el retiro de ' + NP;
+      entrada = contexto(t, p) + ', el partido se le dio por ganado a ' + NG + ' porque ' + NP + ' se retiró del torneo.';
     } else if (p.wo) {
       titulo = NG + ' gana por W.O. ante ' + NP;
       entrada = contexto(t, p) + ', ' + NP + ' no se presentó y el partido se le dio por ganado a ' + NG + ' ' + num(mg) + '-' + num(mp) + '.';
@@ -93,7 +99,7 @@
       const top = [...pts.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0];
       if (top && nJug(t, top[0])) { const b = T.buscarJugador(t, top[0]); parr.push('El máximo anotador fue ' + b.jugador.nombre + ' (' + b.equipo.nombre + ') con ' + top[1] + ' puntos.'); }
     }
-    if (sets) {
+    if (sets && !p.wo) {
       const ss = T.setsDe(p, t.config).filter(x => x.ganador);
       if (ss.length) parr.push('Parciales: ' + ss.map(x => x.l + '-' + x.v).join(', ') + '.');
     }

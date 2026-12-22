@@ -23,6 +23,7 @@
   const GOLES = {
     periodos: 2, relojDescendente: false, prorroga: true, periodosProrroga: 2,
     faltasSinCastigo: 0, tmPorPeriodo: 0, minutosInferioridad: 0,
+    woMarcador: 3,            // W.O.: 3-0 (Código Disciplinario FIFA, art. 28); fútbol sala, 5-0
     puntos: { g: 3, e: 1, p: 0 }
   };
 
@@ -56,7 +57,7 @@
       nombre: 'Fútbol sala (FIFA)', corto: 'Fútbol sala', familia: 'goles',
       config: Object.assign({}, GOLES, {
         minutosTiempo: 20, minutosProrroga: 5, relojDescendente: true,
-        faltasSinCastigo: 5, tmPorPeriodo: 1, minutosInferioridad: 2, maxJugadores: 14
+        faltasSinCastigo: 5, tmPorPeriodo: 1, minutosInferioridad: 2, maxJugadores: 14, woMarcador: 5
       }),
       reglas: 'Reglas de Futsal FIFA: 2 tiempos de 20 min de juego efectivo, 1 tiempo muerto por equipo en cada tiempo, desde la 6.ª falta acumulada tiro libre directo sin barrera y, con una roja, 2 min con uno menos salvo que reciba gol.'
     },
@@ -74,7 +75,7 @@
         periodos: 4, minutosTiempo: 10, minutosProrroga: 5, relojDescendente: true,
         valores: [1, 2, 3], bonusFaltas: 5, posesionFaltas: 0, faltasPersonales: 5,
         tmMitad1: 2, tmMitad2: 3, tmProrroga: 1, limitePuntos: 0, prorrogaPuntos: 0,
-        puntos: { g: 2, e: 0, p: 1 }, maxJugadores: 12, amarillasSuspension: 0
+        puntos: { g: 2, e: 0, p: 1 }, maxJugadores: 12, amarillasSuspension: 0, woMarcador: 20
       },
       reglas: 'Reglas FIBA: 4 cuartos de 10 min y prórrogas de 5 min hasta desempatar; desde la 5.ª falta de equipo en un cuarto, 2 tiros libres; un jugador sale con 5 faltas; tiempos muertos: 2 en la primera mitad, 3 en la segunda y 1 por prórroga. Clasificación: 2 puntos por partido ganado y 1 por perdido.'
     },
@@ -165,7 +166,7 @@
   const CAMPOS = {
     goles: [['minutosTiempo', 'Minutos por tiempo', 1, 60], ['minutosProrroga', 'Minutos de cada prórroga', 1, 30],
       ['faltasSinCastigo', 'Faltas acumuladas sin castigo (0 = no se cuentan)', 0, 15], ['tmPorPeriodo', 'Tiempos muertos por tiempo', 0, 3],
-      ['minutosInferioridad', 'Minutos con uno menos tras roja (0 = no)', 0, 5], ['maxJugadores', 'Jugadores por plantilla', 3, 40]],
+      ['minutosInferioridad', 'Minutos con uno menos tras roja (0 = no)', 0, 5], ['woMarcador', 'Goles a favor de quien gana por W.O.', 1, 10], ['maxJugadores', 'Jugadores por plantilla', 3, 40]],
     baloncesto: [['periodos', 'Cuartos o periodos', 1, 4], ['minutosTiempo', 'Minutos por cuarto', 1, 20], ['minutosProrroga', 'Minutos de prórroga (0 = sin reloj)', 0, 10],
       ['bonusFaltas', 'Tiros libres desde la falta de equipo n.º', 0, 15], ['faltasPersonales', 'Faltas personales para salir (0 = sin límite)', 0, 10],
       ['limitePuntos', 'Gana quien llegue a (0 = sin límite)', 0, 50], ['maxJugadores', 'Jugadores por plantilla', 3, 20]],

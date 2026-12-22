@@ -21,9 +21,11 @@
     return 1000 + h / 4294967296;
   }
 
-  const ELIM = ['dieciseisavos', 'octavos', 'cuartos', 'semi', 'tercero', 'final'];
+  const ELIM = ['treintaidosavos', 'dieciseisavos', 'octavos', 'cuartos', 'semi', 'tercero', 'final'];
   const RONDAS_POR_TAMANO = { 2: ['final'], 4: ['semi', 'final'], 8: ['cuartos', 'semi', 'final'],
-    16: ['octavos', 'cuartos', 'semi', 'final'], 32: ['dieciseisavos', 'octavos', 'cuartos', 'semi', 'final'] };
+    16: ['octavos', 'cuartos', 'semi', 'final'], 32: ['dieciseisavos', 'octavos', 'cuartos', 'semi', 'final'],
+    64: ['treintaidosavos', 'dieciseisavos', 'octavos', 'cuartos', 'semi', 'final'] };
+  const MAX_LLAVE = 64; // más equipos no caben en una eliminación directa
 
   function configDefecto(deporte) { return D.configDe(deporte || 'futsal'); }
 
@@ -60,7 +62,9 @@
   function generarFixture(ids) {
     const lista = ids.slice();
     if (lista.length < 2) return [];
-    if (lista.length % 2) lista.push(null); // null = descansa
+    // null = descansa. Va fijo en la primera posición: así cada equipo queda con la misma
+    // cantidad de partidos de local y de visitante cuando el número de equipos es impar.
+    if (lista.length % 2) lista.unshift(null);
     const n = lista.length;
     const rondas = [];
     let arr = lista.slice();
@@ -103,7 +107,10 @@
   // Crea los partidos según el formato. Devuelve un texto de error o null.
   function generarCalendario(t, orden) {
     const cfg = t.config;
-    const ids = (orden || t.equipos.map(e => e.id)).slice();
+    const fuera = new Set(t.equipos.filter(e => e.retirado).map(e => e.id));
+    const ids = (orden || t.equipos.map(e => e.id)).filter(id => !fuera.has(id));
+    // Se valida antes de borrar nada, para no perder un calendario que ya existe.
+    if (ids.length >= 2 && cfg.formato === 'eliminacion' && ids.length > MAX_LLAVE) return 'La eliminación directa admite hasta ' + MAX_LLAVE + ' equipos y hay ' + ids.length + '. Usa grupos o divide el torneo.';
     t.partidos = []; delete t.llave;
     if (ids.length < 2) return 'Necesitas al menos 2 equipos.';
     if (cfg.formato === 'suizo') { t.byes = []; return generarRondaSuiza(t); }
@@ -281,6 +288,92 @@
       max: mitad === 1 ? (cfg.tmMitad1 || 0) : (cfg.tmMitad2 || 0) };
   }
 
+  // ---------- W.O., aplazados y retiros ----------
+  // p.wo guarda el id del equipo que no se presentó, o 'ambos'. (En ajedrez es true: ver p.ajedrez.)
+  function ausenteWO(p, eq) { return p.wo === 'ambos' || p.wo === eq; }
+
+  // Marcador reglamentario de un W.O. a favor de «gana»: [favor, contra] y sets si aplica.
+  // Goles: FIFA, Código Disciplinario art. 28 (3-0; fútbol sala 5-0). Baloncesto: FIBA art. 20 (20-0).
+  // Voleibol: FIVB 6.4 (todos los sets a 0). Tejo: reglamento de Mindeporte (27-0).
+  function marcadorWO(t) {
+    const cfg = t.config, fam = D.familia(t);
+    if (fam === 'voleibol') {
+      const n = cfg.setsParaGanar || 2, pts = cfg.marcaSets === 'juegos' ? (cfg.juegosSet || 6) : (cfg.puntosSet || 25);
+      return { favor: n, sets: Array.from({ length: n }, () => pts) };
+    }
+    if (fam === 'tejo') return { favor: cfg.puntosMeta || 27 };
+    if (t.deporte === 'basket3x3') return { favor: cfg.limitePuntos || 21 };
+    return { favor: cfg.woMarcador || (fam === 'baloncesto' ? 20 : 3) };
+  }
+
+  // Da un partido pendiente por W.O. ausente: id del equipo que faltó o 'ambos'.
+  function darWO(t, p, ausente) {
+    const fam = D.familia(t);
+    if (p.estado !== 'pendiente') return false;
+    if (fam === 'ajedrez') {
+      if (ausente !== p.local && ausente !== p.visita) return false;
+      p.ajedrez = ausente === p.visita ? '1-0' : '0-1'; p.wo = true; delete p.aplazado;
+      p.estado = 'finalizado'; p.inicio = p.inicio || Date.now(); p.fin = Date.now();
+      return true;
+    }
+    if (ausente !== 'ambos' && ausente !== p.local && ausente !== p.visita) return false;
+    if (ausente === 'ambos' && esEliminatoria(p)) return false; // alguien tiene que avanzar
+    const w = marcadorWO(t), ahora = Date.now();
+    p.eventos = []; delete p.setsManual; delete p.aplazado;
+    if (ausente !== 'ambos') {
+      const g = otro(p, ausente);
+      const base = { equipo: g, jugador: null, tiempo: 1, seg: 0, abs: 0, ts: ahora, rapido: true, wo: true };
+      if (w.sets) p.setsManual = w.sets.map(x => g === p.local ? [x, 0] : [0, x]);
+      else if (fam === 'goles') for (let i = 0; i < w.favor; i++) p.eventos.push(Object.assign({ id: uid(), tipo: 'gol' }, base));
+      else p.eventos.push(Object.assign({ id: uid(), tipo: fam === 'tejo' ? 'tejo' : 'canasta', valor: w.favor }, base));
+    }
+    p.wo = ausente; p.penales = null; p.mvp = null; p.estado = 'finalizado'; p.inicio = p.inicio || ahora; p.fin = ahora;
+    return true;
+  }
+
+  // Partido de llave recién creado con un equipo que ya se había retirado: pasa el rival.
+  function woPorRetiro(t, p) {
+    const fuera = [p.local, p.visita].find(id => (t.equipos.find(e => e.id === id) || {}).retirado);
+    if (fuera && darWO(t, p, fuera)) p.porRetiro = fuera;
+  }
+
+  function quitarWO(p) {
+    delete p.wo; delete p.setsManual; p.ajedrez = null; p.eventos = []; p.estado = 'pendiente'; p.fin = null; p.inicio = null; p.penales = null;
+  }
+
+  function contarWO(t, eq) { return t.partidos.filter(p => p.estado === 'finalizado' && (p.wo === eq || (p.wo === 'ambos' && (p.local === eq || p.visita === eq)))).length; }
+
+  // Retira un equipo: sus partidos pendientes se dan por W.O. Con anular = true, los que ya jugó en la
+  // liga dejan de contar para la tabla (para todos los rivales por igual).
+  function retirarEquipo(t, eq, anular) {
+    const e = t.equipos.find(x => x.id === eq);
+    if (!e || e.retirado) return null;
+    e.retirado = Date.now();
+    let wo = 0, anulados = 0;
+    for (const p of t.partidos) {
+      if (p.local !== eq && p.visita !== eq) continue;
+      if (p.estado === 'pendiente') {
+        const rival = t.equipos.find(x => x.id === otro(p, eq));
+        const ambos = rival && rival.retirado && !esEliminatoria(p);
+        if (darWO(t, p, ambos ? 'ambos' : eq)) { p.porRetiro = eq; wo++; }
+      }
+      if (anular && p.fase === 'liga' && p.estado === 'finalizado') { p.anulado = eq; anulados++; }
+    }
+    return { wo, anulados };
+  }
+
+  // Vuelve a inscribir un equipo retirado: sus partidos dados por W.O. quedan otra vez por jugar.
+  function reintegrarEquipo(t, eq) {
+    const e = t.equipos.find(x => x.id === eq);
+    if (!e || !e.retirado) return false;
+    delete e.retirado;
+    for (const p of t.partidos) {
+      if (p.anulado === eq) delete p.anulado;
+      if (p.porRetiro === eq) { delete p.porRetiro; quitarWO(p); }
+    }
+    return true;
+  }
+
   // Ganador (marcador y, si hace falta, penales).
   function ganador(p, t) {
     if (p.estado !== 'finalizado') return null;
@@ -316,6 +409,24 @@
     return { eq: eq, pj: 0, pg: 0, pe: 0, pp: 0, gf: 0, gc: 0, dg: 0, pts: 0, fp: 0, fa: 0, am: 0, ro: 0, sg: 0, sp: 0, forma: [], bye: 0 };
   }
 
+  // W.O.: el que se presentó suma la victoria completa; el ausente pierde con 0 puntos.
+  function sumarWO(t, a, b, p, m) {
+    const pts = t.config.puntos, fam = D.familia(t);
+    for (const [f, r] of [[a, p.visita], [b, p.local]]) {
+      const yo = r === p.visita ? p.local : p.visita;
+      f.wo = f.wo || 0;
+      if (ausenteWO(p, yo)) { f.pp++; f.wo++; f.forma.push('P'); }
+      else { f.pg++; f.pts += pts.g; f.forma.push('G'); }
+    }
+    if (fam === 'voleibol') {
+      const pv = puntosVoley(p, t);
+      a.gf += pv[p.local]; a.gc += pv[p.visita]; b.gf += pv[p.visita]; b.gc += pv[p.local];
+      a.sg += m[p.local]; a.sp += m[p.visita]; b.sg += m[p.visita]; b.sp += m[p.local];
+    } else if (t.deporte !== 'basket3x3') { // FIBA 3x3: se anota W-0 y no suma puntos al ganador
+      a.gf += m[p.local]; a.gc += m[p.visita]; b.gf += m[p.visita]; b.gc += m[p.local];
+    }
+  }
+
   function sumar(t, filas, p) {
     const pts = t.config.puntos;
     const fam = D.familia(t);
@@ -323,6 +434,7 @@
     const a = filas[p.local], b = filas[p.visita];
     if (!a || !b) return;
     a.pj++; b.pj++;
+    if (p.wo && fam !== 'ajedrez') return sumarWO(t, a, b, p, m);
     if (fam === 'voleibol') {
       const pv = puntosVoley(p, t);
       a.gf += pv[p.local]; a.gc += pv[p.visita]; b.gf += pv[p.visita]; b.gc += pv[p.local];
@@ -396,7 +508,7 @@
     if (fam === 'ajedrez') return tablaAjedrez(t);
     const filas = {};
     for (const e of t.equipos) if (!grupo || e.grupo === grupo) filas[e.id] = filaVacia(e.id);
-    const jugados = partidosLiga(t, grupo).filter(p => p.estado === 'finalizado').sort((x, y) => (x.fin || 0) - (y.fin || 0));
+    const jugados = partidosLiga(t, grupo).filter(p => p.estado === 'finalizado' && !p.anulado).sort((x, y) => (x.fin || 0) - (y.fin || 0));
     for (const p of jugados) sumar(t, filas, p);
     for (const id in filas) {
       filas[id].dg = filas[id].gf - filas[id].gc;
@@ -431,8 +543,11 @@
       salida.push.apply(salida, grupoE);
       i = j;
     }
-    salida.forEach((f, k) => { f.pos = k + 1; });
-    return salida;
+    // Los retirados quedan al final y no ocupan cupo de clasificación.
+    const ret = new Set(t.equipos.filter(e => e.retirado).map(e => e.id));
+    const orden = salida.filter(f => !ret.has(f.eq)).concat(salida.filter(f => ret.has(f.eq)));
+    orden.forEach((f, k) => { f.pos = k + 1; f.retirado = ret.has(f.eq); });
+    return orden;
   }
 
   function buscarJugador(t, jid) {
@@ -458,6 +573,7 @@
     };
     const fam = D.familia(t);
     for (const p of jugadas(t)) {
+      if (p.wo && fam !== 'ajedrez') continue; // un W.O. no suma estadísticas personales
       const m = marcador(p, t);
       for (const e of p.eventos) {
         if (e.jugador) {
@@ -541,7 +657,8 @@
       for (const j of (eq.jugadores || [])) {
         const r = { pendientes: 0, cumplidas: [], amarillasAcum: 0, motivo: '' };
         for (const p of jugados) {
-          if (r.pendientes > 0) { r.pendientes--; r.cumplidas.push(p.id); }
+          // FIFA, art. 66: en un W.O. la fecha se cumple solo si el equipo del suspendido no fue el responsable.
+          if (r.pendientes > 0 && !(p.wo && ausenteWO(p, eq.id))) { r.pendientes--; r.cumplidas.push(p.id); }
           const ev = p.eventos.filter(e => e.jugador === j.id);
           const rojas = ev.filter(e => e.tipo === 'roja').length;
           const amar = ev.filter(e => e.tipo === 'amarilla').length;
@@ -583,6 +700,7 @@
         tiemposMuertos: 0, invicto: 0 };
     }
     for (const p of t.partidos.filter(x => x.estado === 'finalizado')) {
+      if (p.wo && D.familia(t) !== 'ajedrez') continue;
       const m = marcador(p, t);
       for (const eq of [p.local, p.visita]) {
         if (!r[eq]) continue;
@@ -626,7 +744,7 @@
     return o;
   }
 
-  function potenciaDe2(n) { let s = 2; while (s < n) s *= 2; return Math.min(s, 32); }
+  function potenciaDe2(n) { let s = 2; while (s < n) s *= 2; return Math.min(s, MAX_LLAVE); }
 
   // Crea la llave con los equipos en orden de siembra (los mejores primero). Con equipos que
   // no completan la llave, los mejores pasan directo a la siguiente ronda.
@@ -676,7 +794,7 @@
     if (cfg.formato === 'grupos') {
       const g = nombresGrupos(t);
       const k = Math.max(1, cfg.pasanPorGrupo || 2);
-      const tb = {}; g.forEach(x => { tb[x] = tabla(t, x).map(f => f.eq); });
+      const tb = {}; g.forEach(x => { tb[x] = tabla(t, x).filter(f => !f.retirado).map(f => f.eq); });
       const q = (letra, pos) => tb[letra][pos - 1] || null;
       // Con 2, 4 u 8 grupos y 2 clasificados, cruce clásico (1.º de un grupo contra 2.º del vecino).
       // Con otra cantidad de grupos se usa la siembra general, que también evita repetir grupo.
@@ -699,8 +817,8 @@
       }
       return { primera: primeraSinRepetirGrupo(siembra, grupoDe, nivel) };
     }
-    const n = Math.min(cfg.clasifican || 0, t.equipos.length);
-    return { siembra: tabla(t).slice(0, n).map(f => f.eq) };
+    const activos = tabla(t).filter(f => !f.retirado);
+    return { siembra: activos.slice(0, Math.min(cfg.clasifican || 0, activos.length)).map(f => f.eq) };
   }
 
   function clasificados(t) {
@@ -741,13 +859,13 @@
         if (b === null) { gan.push(a); return; }
         if (a === null) { gan.push(b); return; }
         let p = t.partidos.find(x => x.fase === fase && x.jornada === slot);
-        if (!p) { p = nuevoPartido(fase, slot, a, b); t.partidos.push(p); nuevos.push(p); }
+        if (!p) { p = nuevoPartido(fase, slot, a, b); t.partidos.push(p); nuevos.push(p); woPorRetiro(t, p); }
         const g = ganador(p, t);
         gan.push(g || undefined);
         if (fase === 'semi') perdSemi.push(g ? perdedor(p, t) : undefined);
       });
       if (fase === 'semi' && t.config.tercerPuesto && perdSemi.length === 2 && perdSemi.every(x => x) && !hayFase(t, 'tercero')) {
-        const p = nuevoPartido('tercero', 1, perdSemi[0], perdSemi[1]); t.partidos.push(p); nuevos.push(p);
+        const p = nuevoPartido('tercero', 1, perdSemi[0], perdSemi[1]); t.partidos.push(p); nuevos.push(p); woPorRetiro(t, p);
       }
       const sig = [];
       for (let i = 0; i < gan.length; i += 2) sig.push([gan[i], gan[i + 1]]);
@@ -811,7 +929,8 @@
     if (motivo) return motivo;
     const r = rondaSuiza(t) + 1;
     const orden = t.equipos.map(e => e.id);
-    const tb = tablaAjedrez(t);
+    const fuera = new Set(t.equipos.filter(e => e.retirado).map(e => e.id));
+    const tb = tablaAjedrez(t).filter(f => !fuera.has(f.eq)); // los retirados no se emparejan
     const pts = {}; tb.forEach(f => { pts[f.eq] = f.pts; });
     const jugados = t.partidos.filter(p => p.fase === 'liga');
     const vs = {}, blancas = {}, ultimo = {};
@@ -822,7 +941,7 @@
       blancas[p.local]++; ultimo[p.local] = 'B'; ultimo[p.visita] = 'N';
     }
     // Orden de emparejamiento: puntos y luego el orden inicial (ranking o inscripción).
-    let lista = orden.slice().sort((a, b) => (pts[b] - pts[a]) || (orden.indexOf(a) - orden.indexOf(b)));
+    let lista = orden.filter(id => !fuera.has(id)).sort((a, b) => (pts[b] - pts[a]) || (orden.indexOf(a) - orden.indexOf(b)));
     let libre = null;
     if (lista.length % 2 === 1) {
       const conBye = new Set((t.byes || []).map(b => b.equipo));
@@ -893,7 +1012,28 @@
     return activas;
   }
 
-  const api = {
+  // Cambia el autor de una jugada (y la asistencia) sin tocar el marcador.
+  // Si la amarilla era la segunda del jugador, su roja automática se quita o se pasa a quien corresponde.
+  function cambiarAutor(p, id, jugador, asistencia) {
+    const e = p.eventos.find(x => x.id === id);
+    if (!e) return false;
+    const antes = e.jugador;
+    e.jugador = jugador || null;
+    if (e.tipo === 'gol' && asistencia !== undefined) e.asistencia = asistencia && asistencia !== e.jugador ? asistencia : null;
+    if (e.rapido && e.jugador) e.identificado = true;
+    if (e.tipo === 'amarilla' && antes !== e.jugador) {
+      const am = (j) => p.eventos.filter(x => x.tipo === 'amarilla' && x.jugador === j);
+      const auto = (j) => p.eventos.find(x => x.tipo === 'roja' && x.motivo === 'dobleamarilla' && x.jugador === j);
+      if (antes && am(antes).length < 2 && auto(antes)) { const r = auto(antes); p.eventos = p.eventos.filter(x => x !== r); }
+      if (e.jugador && am(e.jugador).length >= 2 && !p.eventos.some(x => x.tipo === 'roja' && x.jugador === e.jugador)) {
+        const u = am(e.jugador).sort((x, y) => (x.abs || 0) - (y.abs || 0)).pop();
+        p.eventos.push({ id: uid(), tipo: 'roja', motivo: 'dobleamarilla', equipo: e.equipo, jugador: e.jugador, tiempo: u.tiempo, seg: u.seg, abs: u.abs, ts: Date.now() });
+      }
+    }
+    return true;
+  }
+
+  const api = { MAX_LLAVE, darWO, quitarWO, contarWO, ausenteWO, marcadorWO, retirarEquipo, reintegrarEquipo, cambiarAutor,
     uid, ELIM, configDefecto, normalizar, nuevoTorneo, nuevoPartido, generarFixture, fixtureVueltas, generarCalendario,
     nombresGrupos, sortearGrupos, marcador, setsDe, puntosVoley, otro, duracionTiempo, absoluto, faltasAcumuladas,
     tiemposMuertos, tmBaloncesto, ganador, perdedor, tabla, estadisticasJugadores, estadisticasEquipos, arqueroEnCancha,

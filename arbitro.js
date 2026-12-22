@@ -10,7 +10,7 @@
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const plug = (n) => (nativo && Cap.Plugins ? Cap.Plugins[n] : null);
   const AppP = plug('App'), Share = plug('Share'), Haptics = plug('Haptics'), Despierto = plug('KeepAwake');
-  const VERSION = '1.1.0';
+  const VERSION = '1.1.1';
   const CLAVE = 'pitazo_arbitro_v1';
   const CADA = 15000; // consulta de lo oficial mientras hay un partido abierto
 
@@ -440,7 +440,7 @@
     const m = T.marcador(p, t);
     const hace = l.cargado ? Math.max(0, Math.round((Date.now() - l.cargado) / 1000)) : null;
     let h = `<div class="tarjeta"><div class="marc"><span class="eq">${escudo(p.local, 44)}${esc(nombreEq(p.local))}</span><b>${p.estado === 'pendiente' && !(p.eventos || []).length ? 'vs' : m[p.local] + ' - ' + m[p.visita]}</b><span class="eq">${escudo(p.visita, 44)}${esc(nombreEq(p.visita))}</span></div>
-      <p class="nota centro">${p.estado === 'finalizado' ? 'Partido terminado.' : p.estado === 'pendiente' ? 'El coordinador aún no empieza el partido.' : 'Partido en juego.'} ${hace != null ? 'Actualizado hace ' + (hace < 60 ? hace + ' s' : Math.round(hace / 60) + ' min') + '.' : ''}${l.sinRed ? ' <b style="color:var(--rojo)">Sin conexión.</b>' : ''}</p></div>`;
+      <p class="nota centro">${p.wo && p.wo !== true ? 'W.O.: ' + esc(V.textoWO({ nombreEq }, p)) + '.' : p.estado === 'finalizado' ? 'Partido terminado.' : p.aplazado ? 'Partido aplazado.' : p.estado === 'pendiente' ? 'El coordinador aún no empieza el partido.' : 'Partido en juego.'} ${hace != null ? 'Actualizado hace ' + (hace < 60 ? hace + ' s' : Math.round(hace / 60) + ' min') + '.' : ''}${l.sinRed ? ' <b style="color:var(--rojo)">Sin conexión.</b>' : ''}</p></div>`;
     if (familia() === 'goles') {
       const cmp = comparar();
       h += `<div class="tarjeta"><h2>Tu libreta vs. lo oficial</h2>${cmp.difs ? `<p class="nota" style="color:var(--rojo)"><b>${cmp.difs} ${cmp.difs === 1 ? 'dato no coincide' : 'datos no coinciden'}.</b> Avísale al coordinador o revisa tu libreta.</p>` : '<p class="nota" style="color:var(--verde)"><b>Todo coincide.</b></p>'}`;

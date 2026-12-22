@@ -93,7 +93,7 @@
     const texto = esc(String(e.texto || '').slice(0, 3));
     const ty = e.emblema && e.emblema !== 'ninguno' ? 80 : 70;
     const fs = texto.length >= 3 ? 26 : 32;
-    return `<svg class="escudo" viewBox="0 0 100 120" width="${tam}" height="${tam * 1.2}" xmlns="http://www.w3.org/2000/svg" role="img">` +
+    return `<svg class="escudo" viewBox="0 0 100 120" width="${tam}" height="${tam * 1.2}" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">` +
       `<defs><clipPath id="${id}"><path d="${forma}"/></clipPath></defs>` +
       `<g clip-path="url(#${id})"><rect width="100" height="120" fill="${c1}"/>${patron}</g>` +
       emblema +

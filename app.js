@@ -37,6 +37,7 @@
     lapiz: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
     listo: '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>',
     pito: '<svg viewBox="0 0 24 24"><circle cx="9" cy="14" r="5"/><path d="M12 10l9-4v4l-6 2"/><circle cx="9" cy="14" r="1.2"/></svg>',
+    imagen: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 18l5-5 3 3 4-5 4 5"/></svg>',
     foto: '<svg viewBox="0 0 24 24"><circle cx="12" cy="9" r="4"/><path d="M4 21c1-4 4.5-6 8-6s7 2 8 6"/></svg>',
     llave: '<svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg>',
     vivo: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>',
@@ -125,7 +126,7 @@
 
   // ---------- Monitor en vivo (publicación en el servidor) ----------
   const MONITOR_URL = 'https://benkosb.github.io/pitazo-monitor/';
-  const VERSION = '2.10.0';
+  const VERSION = '2.11.0';
   const Nube = window.Nube;
   let tPub = null, pubEnCurso = false, pubPendiente = false;
   const estadoPub = { ok: null, txt: '', hora: 0 };
@@ -954,7 +955,7 @@
     const liga = t.partidos.filter(p => p.fase === 'liga');
     const suizo = t.config.formato === 'suizo';
     for (const j of [...new Set(liga.map(p => p.jornada))].sort((a, b) => a - b)) g.push({ clave: 'liga:' + j, nombre: (suizo ? 'Ronda ' : 'Jornada ') + j, ps: ordenados(t).filter(p => p.fase === 'liga' && p.jornada === j) });
-    for (const f of ['dieciseisavos', 'octavos', 'cuartos', 'semi', 'tercero', 'final']) {
+    for (const f of ['treintaidosavos', 'dieciseisavos', 'octavos', 'cuartos', 'semi', 'tercero', 'final']) {
       const ps = t.partidos.filter(p => p.fase === f);
       if (ps.length) g.push({ clave: 'fase:' + f, nombre: FASE[f], ps });
     }
@@ -1668,7 +1669,7 @@
     const t = torneo();
     const ed = nav.editarCal;
     cabecera('Partidos', ed ? 'Editando el calendario' : t.nombre,
-      `${ed || !t.partidos.length ? '' : `<button class="icono" id="imgJor" aria-label="Imagen de la jornada">${ICO.foto}</button><button class="icono" id="arbLinks" aria-label="Links para árbitros">${ICO.pito}</button>`}<button class="icono ${ed ? 'on' : ''}" id="edCal" aria-label="${ed ? 'Terminar de editar' : 'Editar calendario'}">${ed ? ICO.listo : ICO.lapiz}</button>`);
+      `${ed || !t.partidos.length ? '' : `<button class="icono" id="imgJor" aria-label="Imagen de la jornada">${ICO.imagen}</button><button class="icono" id="arbLinks" aria-label="Links para árbitros">${ICO.pito}</button>`}<button class="icono ${ed ? 'on' : ''}" id="edCal" aria-label="${ed ? 'Terminar de editar' : 'Editar calendario'}">${ed ? ICO.listo : ICO.lapiz}</button>`);
     const liga = t.partidos.filter(p => p.fase === 'liga');
     let h = '';
     const cfg = t.config;
@@ -1716,7 +1717,7 @@
           <div class="fila-btns" style="margin-top:10px"><button class="btn naranja" id="addP">${ICO.mas} Agregar partido</button><button class="btn" id="listoEd">${ICO.listo} Listo</button></div></div>`;
       }
       if (!ed) h += tarjetaFaseFinal(t);
-      for (const fase of ['dieciseisavos', 'octavos', 'cuartos', 'semi', 'tercero', 'final']) {
+      for (const fase of ['treintaidosavos', 'dieciseisavos', 'octavos', 'cuartos', 'semi', 'tercero', 'final']) {
         const ps = ordenados(t).filter(p => p.fase === fase);
         if (ps.length) h += `<div class="seccion">${FASE[fase]}</div>` + ps.map(tarjetaPartido).join('');
       }
@@ -1726,7 +1727,7 @@
         const juegan = new Set(); ps.forEach(p => { juegan.add(p.local); juegan.add(p.visita); });
         const suizo = cfg.formato === 'suizo';
         const descansa = cfg.formato === 'grupos' ? [] : suizo ? (t.byes || []).filter(b => b.ronda === j).map(b => equipo(b.equipo)).filter(Boolean) : t.equipos.filter(e => !juegan.has(e.id));
-        h += `<div class="seccion">${suizo ? 'Ronda' : 'Jornada'} ${j}${ed ? ` <button class="chip" data-progj="${j}">Programar fecha</button>` : ` <button class="chip" data-imgj="liga:${j}">${ICO.foto} Imagen</button>`}</div>` + ps.map(tarjetaPartido).join('') +
+        h += `<div class="seccion">${suizo ? 'Ronda' : 'Jornada'} ${j}${ed ? ` <button class="chip" data-progj="${j}">Programar fecha</button>` : ` <button class="chip" data-imgj="liga:${j}">${ICO.imagen} Imagen</button>`}</div>` + ps.map(tarjetaPartido).join('') +
           (descansa.length ? `<p class="nota" style="margin:-2px 4px 8px">${suizo ? 'Libre (suma 1 punto)' : 'Descansa'}: ${descansa.map(e => esc(e.nombre)).join(', ')}</p>` : '');
       }
       if (cfg.formato === 'suizo' && !ed) {
@@ -1857,6 +1858,7 @@
           const a = equipo(q.local), b = equipo(q.visita);
           if (a && b && a.grupo && a.grupo === b.grupo) q.grupo = a.grupo; else delete q.grupo;
         }
+        if (st.fecha && st.fecha !== q.fecha) delete q.aplazado; // nueva fecha: deja de estar aplazado
         if (st.fecha) q.fecha = st.fecha; else delete q.fecha;
         if (st.lugar) q.lugar = st.lugar; else delete q.lugar;
         guardar(true); cerrarHoja(); render();
@@ -1929,7 +1931,7 @@
     const sub = (e) => E.modo === 'jugador' ? (t.config.formato === 'suizo' ? 'Siembra n.º ' + (t.equipos.indexOf(e) + 1) : '') :
       E.modo === 'pareja' ? (e.jugadores || []).map(j => j.nombre).join(' / ') || 'Sin integrantes' :
         `${(e.jugadores || []).length} jugador${(e.jugadores || []).length === 1 ? '' : 'es'}`;
-    const lista = t.equipos.map(e => `<button class="eq-fila" data-eq="${esc(e.id)}">${ES.html(e, 40)}<div class="nom"><b>${esc(e.nombre)}</b><span>${esc(sub(e))}</span></div>${ICO.chev}</button>`).join('');
+    const lista = t.equipos.map(e => `<button class="eq-fila" data-eq="${esc(e.id)}">${ES.html(e, 40)}<div class="nom"><b>${esc(e.nombre)}</b><span>${e.retirado ? '<b class="ret">Retirado</b> · ' : ''}${esc(sub(e))}</span></div>${ICO.chev}</button>`).join('');
     $view.innerHTML = (t.equipos.length ? `<div class="lista-eq">${lista}</div>` :
       `<div class="vacio-msg"><strong>Aún no hay ${E.varios}</strong>${E.modo === 'equipo' ? 'Agrega cada equipo con su nombre, escudo y jugadores.' : E.modo === 'pareja' ? 'Agrega cada pareja con sus dos integrantes.' : 'Agrega a cada jugador con su nombre.'}</div>`) +
       `<button class="btn naranja ancho" id="nuevoEq" style="margin-top:14px">${ICO.mas} Agregar ${E.uno}</button>
@@ -2009,10 +2011,11 @@
           <button class="btn suave" id="jPegar">${ICO.texto} Pegar lista</button>
         </div>
         <div id="listaJug">${e.jugadores.map(filaJugador).join('')}</div>
-        <div class="jug" style="border:0"><input class="num" id="nNum" inputmode="numeric" maxlength="3" placeholder="#"><input id="nNom" maxlength="60" placeholder="Nombre del jugador" enterkeyhint="done"><button class="mini arq" id="nArq" title="Arquero">A</button><button class="mini" id="nAdd" aria-label="Agregar">${ICO.mas}</button></div>
+        <div class="jug" style="border:0"><input class="num" id="nNum" inputmode="numeric" maxlength="3" placeholder="#" aria-label="Número"><input id="nNom" maxlength="60" placeholder="Nombre del jugador" enterkeyhint="done"><button class="mini arq" id="nArq" title="Arquero">A</button><button class="mini" id="nAdd" aria-label="Agregar">${ICO.mas}</button></div>
         <p class="nota">${fam() === 'goles' ? 'Toca <b>A</b> si quieres marcar arqueros (es opcional: cualquiera puede atajar). ' : ''}Este torneo admite hasta ${max} jugadores por ${E.uno} (puedes cambiarlo en Ajustes).</p>
       </div>
       ${E.modo === 'equipo' ? tarjetaCuerpo(e) : ''}
+      ${t.partidos.length ? (e.retirado ? '<button class="btn naranja ancho" id="reinEq" style="margin-top:6px">Reintegrar al torneo</button>' : `<button class="btn claro ancho" id="retEq" style="margin-top:6px">Retirar del torneo</button>`) : ''}
       <button class="btn rojo ancho" id="delEq" style="margin-top:6px">${ICO.borrar} Eliminar ${E.uno}</button>`}`;
 
     const nom = $('#nomEq');
@@ -2052,6 +2055,8 @@
     };
     $$('[data-grupo]').forEach(b => { b.onclick = () => { e.grupo = b.dataset.grupo; guardar(); $$('[data-grupo]').forEach(x => x.classList.toggle('on', x === b)); }; });
     $('#delEq').onclick = borrarEq;
+    if ($('#retEq')) $('#retEq').onclick = () => hojaRetirar(e);
+    if ($('#reinEq')) $('#reinEq').onclick = () => reintegrar(e);
     if (ind) { $('#indFoto').onclick = () => hojaFotoJugador(e, e.jugadores[0]); return; }
     const listaJ = $('#listaJug');
     const enlazarJug = () => {
@@ -2108,7 +2113,7 @@
   }
 
   function filaJugador(j) {
-    return `<div class="jug" data-j="${esc(j.id)}"><button class="mini fotoj" aria-label="Foto y tarjeta">${j.foto ? `<img src="${esc(j.foto)}" alt="">` : ICO.foto}</button><input class="num" inputmode="numeric" maxlength="3" value="${j.numero == null ? '' : esc(j.numero)}" placeholder="#"><input class="nomj" maxlength="60" value="${esc(j.nombre)}"><button class="mini arq ${j.arquero ? 'on' : ''}" title="Arquero">A</button><button class="mini del" aria-label="Quitar">${ICO.borrar}</button></div>`;
+    return `<div class="jug" data-j="${esc(j.id)}"><button class="mini fotoj" aria-label="Foto y tarjeta">${j.foto ? `<img src="${esc(j.foto)}" alt="">` : ICO.foto}</button><input class="num" inputmode="numeric" maxlength="3" value="${j.numero == null ? '' : esc(j.numero)}" placeholder="#" aria-label="Número"><input class="nomj" aria-label="Nombre del jugador" maxlength="60" value="${esc(j.nombre)}"><button class="mini arq ${j.arquero ? 'on' : ''}" title="Arquero">A</button><button class="mini del" aria-label="Quitar">${ICO.borrar}</button></div>`;
   }
 
   function hojaFotoJugador(e, j) {
@@ -2226,7 +2231,7 @@
   // Revisión antes de guardar una lista (dictado, texto o planilla).
   function hojaRevision(e, lista, titulo, extra) {
     if (!lista.length) { toast('No encontré jugadores. Intenta de nuevo.'); return; }
-    const filas = () => lista.map((j, i) => `<div class="jug" data-i="${i}"><input class="num" inputmode="numeric" maxlength="3" value="${j.numero == null ? '' : esc(j.numero)}" placeholder="#"><input class="nomj" maxlength="60" value="${esc(j.nombre)}"><button class="mini arq ${j.arquero ? 'on' : ''}">A</button><button class="mini del">${ICO.borrar}</button></div>`).join('');
+    const filas = () => lista.map((j, i) => `<div class="jug" data-i="${i}"><input class="num" inputmode="numeric" maxlength="3" value="${j.numero == null ? '' : esc(j.numero)}" placeholder="#" aria-label="Número"><input class="nomj" aria-label="Nombre del jugador" maxlength="60" value="${esc(j.nombre)}"><button class="mini arq ${j.arquero ? 'on' : ''}">A</button><button class="mini del">${ICO.borrar}</button></div>`).join('');
     abrirHoja(`<h3>${esc(titulo)}</h3>${extra || ''}<p class="nota" style="margin:0 0 8px">Corrige lo que haga falta antes de guardar.</p><div id="rev">${filas()}</div>
       <div class="fila-btns" style="margin-top:12px"><button class="btn claro" data-no>Cancelar</button><button class="btn verde" data-ok>Guardar ${lista.length}</button></div>`, (p) => {
       const enlazar = () => {
@@ -2444,6 +2449,25 @@
     else if (f === 'voleibol') enVivoVoley(t, p);
     else if (f === 'tejo') enVivoTejo(t, p);
     else enVivo(t, p);
+    marcadorFijo(p);
+  }
+
+  // Marcador en una línea que aparece bajo la cabecera cuando el grande sale de la pantalla.
+  let obsMarc = null;
+  function marcadorFijo(p) {
+    if (obsMarc) { obsMarc.forEach(o => o.disconnect()); obsMarc = null; }
+    const g = $('.marcador', $view), gol = g && $('.goles', g);
+    if (!gol || !window.IntersectionObserver) return;
+    const b = document.createElement('div');
+    b.className = 'marc-fijo'; b.hidden = true; b.setAttribute('aria-hidden', 'true');
+    b.innerHTML = `${escudo(p.local, 22)}<span class="n">${esc(nombreEq(p.local))}</span><b class="m"></b><span class="n der">${esc(nombreEq(p.visita))}</span>${escudo(p.visita, 22)}<span class="r"></span>`;
+    $view.prepend(b);
+    const copiar = () => { $('.m', b).textContent = gol.textContent.trim().replace(':', ' - '); const r = $('#rel', g); $('.r', b).textContent = r ? r.textContent : ''; };
+    copiar();
+    const m = new MutationObserver(copiar); m.observe(g, { childList: true, subtree: true, characterData: true });
+    const io = new IntersectionObserver((es) => { b.hidden = es[es.length - 1].isIntersecting; }, { root: null, rootMargin: '-70px 0px 0px 0px' });
+    io.observe(gol);
+    obsMarc = [m, io];
   }
 
   function opcionesArquero(eqId, sel) {
@@ -2461,6 +2485,7 @@
         <div class="eqm">${escudo(p.local, 64)}<b>${esc(nombreEq(p.local))}</b></div>
         <div class="goles"><i>vs</i></div>
         <div class="eqm">${escudo(p.visita, 64)}<b>${esc(nombreEq(p.visita))}</b></div></div></div>
+      ${p.aplazado ? `<div class="aviso-suave"><b>Partido aplazado.</b> ${esc(p.aplazado.motivo || '')} ${p.fecha ? '' : 'Ponle la nueva fecha en «Editar partido».'}</div>` : ''}
       ${susp.length ? `<div class="tarjeta"><h2>Suspendidos</h2>${susp.map(s => `<div style="display:flex;gap:8px;align-items:center;padding:4px 0">${escudo(s.equipo.id, 20)}<b style="flex:1">${esc(s.jugador.nombre)}</b><span class="etq">${esc(s.motivo)}</span></div>`).join('')}<p class="nota">No deberían jugar este partido.</p></div>` : ''}
       ${tarjetaConvocatoria(p)}
       <details class="tarjeta"><summary><b>Árbitros y mesa</b> <span class="nota">(para la planilla, opcional)</span></summary>${camposOficiales(p, 'pp')}</details>
@@ -2472,26 +2497,104 @@
       <button class="btn verde ancho" id="iniciar" style="min-height:56px;font-size:18px">${ICO.play.replace('<svg', '<svg style="fill:currentColor"')} Iniciar partido</button>
       <div class="fila-btns" style="margin-top:10px"><button class="btn suave" id="rapido">Cargar solo el resultado</button>${LINK ? '' : `<button class="btn suave" id="editP">${ICO.lapiz} Editar partido</button>`}</div>
       ${LINK ? '' : `<button class="btn suave ancho" id="linkArb" style="margin-top:10px">${ICO.pito} Link para el árbitro</button>`}
+      <div class="fila-btns" style="margin-top:10px"><button class="btn claro" id="darWO">No se presentó (W.O.)</button>${LINK ? '' : `<button class="btn claro" id="aplazar">${p.aplazado ? 'Quitar aplazado' : 'Aplazar'}</button>`}</div>
       <p class="nota">«Cargar solo el resultado» sirve si el partido no se registró en vivo: ${fam() === 'voleibol' ? 'escribes el marcador de cada ' + (t.config.marcaSets === 'juegos' ? 'set (en juegos)' : t.deporte === 'voleibol' ? 'set' : 'juego') : 'los ' + (fam() === 'goles' ? 'goles' : 'puntos') + ' quedan sin autor'}.</p>`;
     $('#iniciar').onclick = async () => {
       if (fam() !== 'goles') {
-        p.estado = 'envivo'; p.inicio = Date.now(); p.dispositivo = db.dispositivo;
+        delete p.aplazado; p.estado = 'envivo'; p.inicio = Date.now(); p.dispositivo = db.dispositivo;
         p.reloj = { tiempo: 1, transcurrido: 0, corriendo: false, desde: null };
         guardar(true); render();
         if (fam() === 'baloncesto' || (fam() === 'tejo' && t.config.minutosTiempo > 0)) toast('Toca ▶ para arrancar el reloj.');
         return;
       }
       p.arqueros = {}; p.arqueros[p.local] = $('#aL').value || null; p.arqueros[p.visita] = $('#aV').value || null;
-      p.estado = 'envivo'; p.inicio = Date.now(); p.dispositivo = db.dispositivo;
+      delete p.aplazado; p.estado = 'envivo'; p.inicio = Date.now(); p.dispositivo = db.dispositivo;
       p.reloj = { tiempo: 1, transcurrido: 0, corriendo: false, desde: null };
       guardar(true); render();
       toast('Toca ▶ para arrancar el reloj.');
     };
     $('#rapido').onclick = () => resultadoRapido(p);
+    $('#darWO').onclick = () => hojaWO(t, p);
+    if ($('#aplazar')) $('#aplazar').onclick = () => { if (p.aplazado) { delete p.aplazado; guardar(true); render(); toast('El partido vuelve a estar por jugar.'); } else hojaAplazar(p); };
     enlazarConvocatoria(p);
     $$('[data-of]').forEach(i => { i.onchange = () => { leerOficiales(p, $view); guardar(true); }; });
     if ($('#editP')) $('#editP').onclick = () => hojaEditarPartido(p);
     if ($('#linkArb')) $('#linkArb').onclick = () => hojaLinkArbitro([p.id]);
+  }
+
+  // ---------- W.O., aplazamientos y retiros ----------
+  function marcaWO(t) {
+    const w = T.marcadorWO(t);
+    return t.deporte === 'basket3x3' ? 'W-0' : w.sets ? w.favor + '-0 (' + w.sets.map(x => x + '-0').join(', ') + ')' : w.favor + '-0';
+  }
+  function hojaWO(t, p) {
+    const elim = T.esEliminatoria(p);
+    abrirHoja(`<h3>¿Quién no se presentó?</h3>
+      <p class="nota" style="margin:0 0 10px">El rival gana ${esc(marcaWO(t))} y suma la victoria. El ausente suma 0 puntos. No cuenta para goleadores ni otras estadísticas personales.</p>
+      <button class="btn suave ancho" data-aus="${esc(p.local)}" style="margin-bottom:8px">${escudo(p.local, 22)} ${esc(nombreEq(p.local))}</button>
+      <button class="btn suave ancho" data-aus="${esc(p.visita)}" style="margin-bottom:8px">${escudo(p.visita, 22)} ${esc(nombreEq(p.visita))}</button>
+      ${elim ? '' : '<button class="btn suave ancho" data-aus="ambos" style="margin-bottom:8px">Ninguno de los dos</button>'}
+      <button class="btn claro ancho" data-no>Cancelar</button>`, (pn) => {
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      $$('[data-aus]', pn).forEach(b => {
+        b.onclick = async () => {
+          const aus = b.dataset.aus;
+          cerrarHoja();
+          if (!(await confirmar(aus === 'ambos' ? 'Los dos equipos pierden por W.O. y suman 0 puntos.' : nombreEq(aus) + ' pierde por W.O. y ' + nombreEq(T.otro(p, aus)) + ' gana ' + marcaWO(t) + '.', 'Dar W.O.'))) return;
+          if (!T.darWO(t, p, aus)) { toast('No se pudo dar el W.O.'); return; }
+          terminarPartido(p, true);
+          const rep = (aus === 'ambos' ? [p.local, p.visita] : [aus]).filter(e => T.contarWO(t, e) >= 2 && !(equipo(e) || {}).retirado);
+          if (rep.length && !LINK) setTimeout(() => avisoSegundoWO(rep[0]), 400);
+        };
+      });
+    });
+  }
+  // Muchos reglamentos (por ejemplo, los de Mindeporte) sacan al equipo que pierde dos partidos por W.O.
+  async function avisoSegundoWO(eq) {
+    const n = T.contarWO(torneo(), eq);
+    if (await confirmar(`${nombreEq(eq)} ya perdió ${n} partidos por W.O. En muchos reglamentos eso lo saca del torneo. ¿Quieres retirarlo? Tú decides según el tuyo.`, 'Retirar equipo')) hojaRetirar(equipo(eq));
+  }
+  function hojaAplazar(p) {
+    abrirHoja(`<h3>Aplazar partido</h3>
+      <label class="campo">Motivo (opcional)<input id="apMot" maxlength="80" placeholder="Ej.: lluvia, cancha ocupada"></label>
+      <p class="nota">Queda sin fecha y sale como «Aplazado». Cuando sepas la nueva fecha, ponla en «Editar partido».</p>
+      <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn naranja" data-ok>Aplazar</button></div>`, (pn) => {
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      pn.querySelector('[data-ok]').onclick = () => {
+        p.aplazado = { motivo: $('#apMot', pn).value.trim().slice(0, 80), desde: p.fecha || null };
+        delete p.fecha; guardar(true); cerrarHoja(); render(); toast('Partido aplazado.');
+      };
+    });
+  }
+  function hojaRetirar(e) {
+    const t = torneo();
+    if (!e) return;
+    const suyos = t.partidos.filter(p => p.local === e.id || p.visita === e.id);
+    if (suyos.some(p => p.estado === 'envivo')) { toast('Termina primero el partido que está en juego.'); return; }
+    const pend = suyos.filter(p => p.estado === 'pendiente').length, jug = suyos.filter(p => p.fase === 'liga' && p.estado === 'finalizado').length;
+    const ajed = fam() === 'ajedrez';
+    abrirHoja(`<h3>Retirar a ${esc(e.nombre)}</h3>
+      <p class="nota" style="margin:0 0 10px">${pend === 1 ? 'Su partido por jugar se da por ganado al rival (W.O.). ' : pend ? 'Sus ' + pend + ' partidos por jugar se dan por ganados al rival (W.O.). ' : ''}Queda de último en la tabla y no puede clasificar. No se borra: lo puedes reintegrar.</p>
+      ${jug && !ajed ? `<div class="paso-t">¿Qué pasa con ${jug === 1 ? 'el partido' : 'los ' + jug + ' partidos'} que ya jugó?</div><div class="lista-chk">
+        <label class="chk"><input type="radio" name="retM" value="0" checked><span><b>Siguen contando</b><small>Los rivales conservan los puntos y goles que hicieron.</small></span></label>
+        <label class="chk"><input type="radio" name="retM" value="1"><span><b>Se ${jug === 1 ? 'anula' : 'anulan todos'}</b><small>Ningún partido suyo cuenta en la tabla. Es más parejo si no alcanzó a jugar contra todos.</small></span></label></div>` : ''}
+      <p class="nota">Revisa cuál opción manda el reglamento de tu torneo.</p>
+      <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn rojo" data-ok>Retirar</button></div>`, (pn) => {
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      pn.querySelector('[data-ok]').onclick = () => {
+        const r = $('[name=retM]:checked', pn);
+        T.retirarEquipo(t, e.id, !!r && r.value === '1');
+        cerrarHoja(); T.avanzarFase(t); guardar(true); render(); toast(e.nombre + ' quedó retirado.');
+      };
+    });
+  }
+  // Reintegrar solo si ningún partido posterior depende de los W.O. que se dieron por el retiro.
+  async function reintegrar(e) {
+    const t = torneo();
+    const porRet = t.partidos.filter(p => p.porRetiro === e.id);
+    if (porRet.some(p => fasesPosteriores(t, p).lista.length)) { toast('No se puede: ya se armó una fase con esos resultados.', 5000); return; }
+    if (!(await confirmar(e.nombre + ' vuelve al torneo' + (porRet.length ? (porRet.length === 1 ? ' y su partido dado por W.O. queda' : ' y sus ' + porRet.length + ' partidos dados por W.O. quedan') + ' otra vez por jugar.' : '.'), 'Reintegrar'))) return;
+    T.reintegrarEquipo(t, e.id); guardar(true); render(); toast(e.nombre + ' está de vuelta.');
   }
 
   // El partido en vivo lo está registrando otro dispositivo administrador.
@@ -2665,7 +2768,7 @@
       </div>
       ${controles}
       ${enPenales ? '' : `<div class="botonera">${lado(p.local)}${lado(p.visita)}</div>`}
-      ${[p.local, p.visita].filter(eq => !T.arqueroEnCancha(p, eq, Infinity) && !T.arqueroPorDefecto(t, eq)).map(eq => `<button class="btn rojo ancho" data-falta-arq="${esc(eq)}" style="margin-bottom:10px">Falta el arquero de ${esc(nombreEq(eq))}: toca para elegirlo</button>`).join('')}
+      ${[p.local, p.visita].filter(eq => !T.arqueroEnCancha(p, eq, Infinity) && !T.arqueroPorDefecto(t, eq)).map(eq => `<button class="aviso-arq" data-falta-arq="${esc(eq)}">${ICO.mas}<span>Elegir arquero de <b>${esc(nombreEq(eq))}</b> (opcional)</span></button>`).join('')}
       <div class="seccion">Lo que ha pasado</div>
       <div class="tarjeta" style="padding:4px 10px">${lineaTiempo(p, true)}</div>
       ${!acabado && !enPenales ? `<button class="btn suave ancho" id="terminarT">Terminar el ${per(tiempoN)} ahora</button>` : ''}`;
@@ -3164,22 +3267,45 @@
   function lineaTiempo(p, editable) { return V.lineaTiempo(ctx(), p, editable); }
 
   function enlazarLinea(p) {
-    $$('[data-ev]').forEach(li => {
-      li.onclick = async () => {
-        const e = p.eventos.find(x => x.id === li.dataset.ev);
-        if (!e) return;
-        const tmp = document.createElement('div'); tmp.innerHTML = textoEv(e);
-        if (await confirmar(`Borrar «${tmp.textContent.trim()}» (${per(e.tiempo)} ${fmt(e.seg)}).`, 'Borrar', true)) {
-          p.eventos = p.eventos.filter(x => x.id !== e.id);
-          // si era la segunda amarilla, quitar también la roja automática
-          if (e.tipo === 'amarilla') {
-            const roja = p.eventos.find(x => x.tipo === 'roja' && x.motivo === 'dobleamarilla' && x.jugador === e.jugador);
-            if (roja) p.eventos = p.eventos.filter(x => x.id !== roja.id);
-          }
-          guardar(); render();
+    $$('[data-ev]').forEach(li => { li.onclick = () => { const e = p.eventos.find(x => x.id === li.dataset.ev); if (e) hojaJugada(p, e); }; });
+  }
+  // Corregir una jugada: de quién fue (y la asistencia). Borrarla cambia el marcador, así que
+  // con el partido terminado hay que reabrirlo.
+  function hojaJugada(p, e) {
+    const enJuego = p.estado === 'envivo';
+    const conAutor = ['gol', 'autogol', 'amarilla', 'roja', 'falta', 'canasta', 'tejo'].indexOf(e.tipo) >= 0 && !e.wo;
+    if (!conAutor && !enJuego) return;
+    const st = { autor: e.jugador || '', asis: e.asistencia || '' };
+    const conAsis = e.tipo === 'gol' && e.modo !== 'penal' && e.modo !== 'doblepenal';
+    const dibujar = (pn) => {
+      const tmp = document.createElement('div'); tmp.innerHTML = textoEv(e);
+      pn.innerHTML = `<h3>Corregir jugada</h3>
+        <p class="nota" style="margin:0 0 8px"><b>${esc(tmp.textContent.trim())}</b> · ${esc(nombreEq(e.equipo))}${e.rapido ? '' : ' · ' + esc(per(e.tiempo)) + ' ' + fmt(e.seg)}</p>
+        ${conAutor ? `<div class="paso-t">¿De quién fue?</div><div id="cjA">${gridJugadores(e.equipo, st.autor, { sinNombre: 'Sin identificar' })}</div>
+        ${conAsis ? `<div class="paso-t">Asistencia</div><div id="cjB">${gridJugadores(e.equipo, st.asis, { sinNombre: 'Sin asistencia', excluir: st.autor })}</div>` : ''}` : ''}
+        <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button>${conAutor ? '<button class="btn verde" data-ok>Guardar</button>' : ''}</div>
+        ${enJuego ? `<button class="btn rojo ancho" data-si style="margin-top:10px">${ICO.borrar} Borrar jugada</button>` : '<p class="nota">El marcador no cambia. Si la jugada no existió o fue del otro equipo, usa «Reabrir partido».</p>'}`;
+      if (conAutor) {
+        $$('#cjA [data-j]', pn).forEach(b => { b.onclick = () => { st.autor = b.dataset.j; if (st.asis === st.autor) st.asis = ''; dibujar(pn); }; });
+        $$('#cjB [data-j]', pn).forEach(b => { b.onclick = () => { st.asis = b.dataset.j; dibujar(pn); }; });
+        pn.querySelector('[data-ok]').onclick = () => {
+          T.cambiarAutor(p, e.id, st.autor || null, conAsis ? (st.asis || null) : undefined);
+          for (const jid of [e.jugador, e.asistencia]) if (jid && p.convocados && Array.isArray(p.convocados[e.equipo]) && p.convocados[e.equipo].indexOf(jid) < 0) p.convocados[e.equipo].push(jid);
+          guardar(true); cerrarHoja(); render(); toast('Jugada corregida: las estadísticas ya se actualizaron.');
+        };
+      }
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      if (pn.querySelector('[data-si]')) pn.querySelector('[data-si]').onclick = () => {
+        p.eventos = p.eventos.filter(x => x.id !== e.id);
+        // si era la segunda amarilla, quitar también la roja automática
+        if (e.tipo === 'amarilla') {
+          const roja = p.eventos.find(x => x.tipo === 'roja' && x.motivo === 'dobleamarilla' && x.jugador === e.jugador);
+          if (roja) p.eventos = p.eventos.filter(x => x.id !== roja.id);
         }
+        guardar(); cerrarHoja(); render();
       };
-    });
+    };
+    abrirHoja('', dibujar);
   }
 
   function elegirMvp(p) {
@@ -3265,23 +3391,41 @@
     $view.innerHTML = `
       <div class="marcador"><div class="equipos">
         <div class="eqm">${escudo(p.local, 60)}<b>${esc(nombreEq(p.local))}</b></div>
-        <div class="goles">${m[p.local]}<i>:</i>${m[p.visita]}</div>
+        <div class="goles">${p.wo && t.deporte === 'basket3x3' ? V.resultadoWO3x3(p) : m[p.local] + '<i>:</i>' + m[p.visita]}</div>
         <div class="eqm">${escudo(p.visita, 60)}<b>${esc(nombreEq(p.visita))}</b></div></div>
         ${p.penales ? `<div class="reloj"><span class="per">Penales ${p.penales[p.local]} - ${p.penales[p.visita]}</span></div>` : ''}
+        ${p.wo ? `<div class="reloj"><span class="per">W.O. · ${esc(V.textoWO({ nombreEq }, p))}</span></div>` : ''}
         ${extra}
       </div>
+      ${p.anulado ? `<div class="aviso-suave"><b>Partido anulado.</b> No cuenta en la tabla porque ${esc(nombreEq(p.anulado))} se retiró.</div>` : ''}
+      ${p.wo ? (p.porRetiro ? `<p class="nota">Se dio por W.O. porque ${esc(nombreEq(p.porRetiro))} se retiró. Para jugarlo, reintegra el equipo.</p>` : `<button class="btn claro ancho" id="quitarWO">Quitar el W.O.</button>${posteriores.empezados ? '<p class="nota">No se puede quitar: la fase siguiente ya empezó.</p>' : ''}`) : `
       ${p.mvp ? `<div class="tarjeta" style="display:flex;gap:10px;align-items:center"><span class="etq na">Figura</span><b>${esc(nombreJug(p.mvp))}</b></div>` : ''}
       <div class="tabla-wrap" style="margin-bottom:12px"><table class="t"><tbody>
         ${porPeriodo}${f !== 'voleibol' && f !== 'tejo' ? fila('Faltas', a.f, b.f) : ''}${f !== 'baloncesto' && f !== 'tejo' ? fila('Amarillas', a.a, b.a) + fila('Rojas', a.r, b.r) : ''}${f !== 'tejo' && (f !== 'voleibol' || t.config.tmPorSet > 0) ? fila('Tiempos muertos', a.tm, b.tm) : ''}
       </tbody></table></div>
-      <div class="seccion">Jugadas</div><div class="tarjeta" style="padding:4px 10px">${lineaTiempo(p, false)}</div>
+      <div class="seccion">Jugadas</div><div class="tarjeta" style="padding:4px 10px">${lineaTiempo(p, true)}</div>
+      ${p.eventos.length && f !== 'voleibol' ? '<p class="nota" style="margin-top:-4px">¿Quedó a nombre de otro jugador? Toca la jugada para corregirla.</p>' : ''}
       ${f !== 'goles' ? '' : `<div class="tarjeta"><h2>Arqueros del partido</h2>
         <label class="campo">${esc(nombreEq(p.local))}<select id="raL">${opcionesArquero(p.local, (p.arqueros || {})[p.local] || '')}</select></label>
         <label class="campo">${esc(nombreEq(p.visita))}<select id="raV">${opcionesArquero(p.visita, (p.arqueros || {})[p.visita] || '')}</select></label>
         <p class="nota" style="margin:0">Opcional: es solo para la estadística personal; la valla menos vencida cuenta los goles del equipo.</p></div>`}
       ${DP.etiquetas(t).modo === 'equipo' && fam() !== 'ajedrez' ? `<button class="btn naranja ancho" id="planillaPdf" style="margin-bottom:10px">${ICO.compartir} Planilla oficial (PDF)</button>` : ''}
       <div class="fila-btns"><button class="btn suave" id="mvpB">Cambiar figura</button><button class="btn claro" id="reabrir">Reabrir partido</button></div>
-      ${posteriores.empezados ? '<p class="nota">No se puede reabrir: la fase siguiente ya empezó.</p>' : ''}`;
+      ${posteriores.empezados ? '<p class="nota">No se puede reabrir: la fase siguiente ya empezó.</p>' : ''}`}`;
+    if (p.wo) {
+      const q = $('#quitarWO');
+      if (q) {
+        q.disabled = posteriores.empezados || (LINK && posteriores.lista.length > 0);
+        q.onclick = async () => {
+          if (!(await confirmar('El partido vuelve a quedar por jugar.' + (posteriores.lista.length ? ' Se borrarán los partidos de la fase siguiente que aún no se juegan.' : ''), 'Quitar W.O.'))) return;
+          t.partidos = t.partidos.filter(x => posteriores.lista.indexOf(x) < 0);
+          if (p.fase === 'liga' && posteriores.lista.length) delete t.llave;
+          T.quitarWO(p); guardar(true); render();
+        };
+      }
+      return;
+    }
+    enlazarLinea(p);
     if ($('#planillaPdf')) $('#planillaPdf').onclick = () => hojaPlanilla(p);
     const cambiarArq = (eq, val) => { p.arqueros = p.arqueros || {}; p.arqueros[eq] = val || null; guardar(); toast('Arquero actualizado.'); };
     if ($('#raL')) $('#raL').onchange = (e) => cambiarArq(p.local, e.target.value);

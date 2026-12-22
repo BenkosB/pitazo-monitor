@@ -6,7 +6,7 @@
   const T = window.Torneo, ES = window.Escudos, Nube = window.Nube, V = window.Vistas, DP = window.Deportes, TJ = window.Tarjeta, Envivo = window.Envivo, QR = window.qrcode;
   const Cap = window.Capacitor;
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
-  const VERSION = '2.10.0';
+  const VERSION = '2.11.0';
   const AppP = nativo && Cap.Plugins ? Cap.Plugins.App : null;
   const Share = nativo && Cap.Plugins ? Cap.Plugins.Share : null;
   const FS = nativo && Cap.Plugins ? Cap.Plugins.Filesystem : null;
@@ -627,7 +627,7 @@
     cabecera('Partidos', t.nombre);
     const ord = ordenados();
     let h = '';
-    for (const fase of ['dieciseisavos', 'octavos', 'cuartos', 'semi', 'tercero', 'final']) {
+    for (const fase of ['treintaidosavos', 'dieciseisavos', 'octavos', 'cuartos', 'semi', 'tercero', 'final']) {
       const ps = ord.filter(p => p.fase === fase);
       if (ps.length) h += `<div class="seccion">${FASE[fase]}</div>` + ps.map(tarjetaPartido).join('');
     }
@@ -663,18 +663,20 @@
       const cuando = [fechaTxt(p.fecha), p.lugar].filter(Boolean).join(' · ');
       h += `<div class="marcador"><div class="equipos">
         <div class="eqm">${escudo(p.local, 60)}<b>${esc(nombreEq(p.local))}</b></div>
-        <div class="goles" ${f === 'ajedrez' ? 'style="font-size:52px"' : ''}>${p.estado === 'pendiente' ? '<i>vs</i>' : f === 'ajedrez' ? V.resultadoAjedrez(p) : m[p.local] + '<i>:</i>' + m[p.visita]}</div>
+        <div class="goles" ${f === 'ajedrez' ? 'style="font-size:52px"' : ''}>${p.estado === 'pendiente' ? '<i>vs</i>' : f === 'ajedrez' ? V.resultadoAjedrez(p) : p.wo && t.deporte === 'basket3x3' ? V.resultadoWO3x3(p) : m[p.local] + '<i>:</i>' + m[p.visita]}</div>
         <div class="eqm">${escudo(p.visita, 60)}<b>${esc(nombreEq(p.visita))}</b></div></div>
         ${f === 'ajedrez' ? '<div class="reloj"><span class="per">Blancas · Negras</span></div>' : ''}
         ${p.penales && p.desempate ? `<div class="reloj"><span class="per">Pasa ${esc(nombreEq(T.ganador(p, t)))} por desempate</span></div>` : p.penales ? `<div class="reloj"><span class="per">Penales ${p.penales[p.local]} - ${p.penales[p.visita]}</span></div>` : ''}
         ${f === 'voleibol' && p.estado === 'finalizado' ? `<div class="reloj"><span class="per">${esc(V.detalleSets(t, p))}</span></div>` : ''}
-        <div class="reloj"><span class="per">${p.estado === 'finalizado' ? 'Final' : 'Por jugar'}${cuando ? ' · ' + esc(cuando) : ''}</span></div></div>`;
+        <div class="reloj"><span class="per">${p.estado === 'finalizado' ? (p.wo && f !== 'ajedrez' ? 'W.O.' : 'Final') : p.aplazado ? 'Aplazado' + (p.aplazado.motivo ? ': ' + esc(p.aplazado.motivo) : '') : 'Por jugar'}${cuando ? ' · ' + esc(cuando) : ''}</span></div></div>`;
     }
     if (p.estado === 'pendiente') {
       const susp = T.suspendidosPara(t, p);
       if (susp.length) h += `<div class="tarjeta"><h2>Suspendidos</h2>${susp.map(s => `<div style="display:flex;gap:8px;align-items:center;padding:4px 0">${escudo(s.equipo.id, 20)}<b style="flex:1">${esc(s.jugador.nombre)}</b><span class="etq">${esc(s.motivo)}</span></div>`).join('')}</div>`;
     } else if (f === 'ajedrez') {
       if (p.wo) h += '<p class="nota" style="text-align:center">Uno de los jugadores no se presentó.</p>';
+    } else if (p.wo) {
+      h += `<p class="nota" style="text-align:center">${esc(V.textoWO({ nombreEq }, p))}.</p>`;
     } else {
       if (p.mvp) h += `<div class="tarjeta" style="display:flex;gap:10px;align-items:center"><span class="etq na">Figura</span><b>${esc(nombreJug(p.mvp))}</b></div>`;
       const ft = f === 'tejo' ? [T.figurasTejo(p.local, [p]), T.figurasTejo(p.visita, [p])] : null;
