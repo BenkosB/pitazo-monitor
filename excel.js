@@ -119,7 +119,7 @@
     for (const p of lista) {
       const m = T.marcador(p, t), hecho = p.estado !== 'pendiente', hora = /T(\d{2}:\d{2})/.exec(p.fecha || '');
       pf.push([nombreFase(p), p.fecha ? { fecha: p.fecha } : '', hora ? hora[1] : '', p.lugar || '', nomEq(p.local), hecho ? m[p.local] : '', hecho ? m[p.visita] : '', nomEq(p.visita),
-        p.penales ? p.penales[p.local] + '-' + p.penales[p.visita] : '', p.anulado ? 'Anulado' : p.wo ? 'W.O.' : p.aplazado && !hecho ? 'Aplazado' : ESTADO[p.estado] || p.estado, p.novedades || '']);
+        p.penales ? p.penales[p.local] + '-' + p.penales[p.visita] : '', p.anulado ? 'Anulado' : p.wo ? 'W.O.' : p.aplazado && !hecho ? 'Aplazado' : ESTADO[p.estado] || p.estado, ((t.novedades || {})[p.id] || {}).texto || '']);
       if (!hecho || p.wo) continue;
       for (const e of p.eventos) {
         if (!EVENTO[e.tipo]) continue;

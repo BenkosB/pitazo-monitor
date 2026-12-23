@@ -16,7 +16,7 @@ body { background: var(--fondo); color: var(--texto); font: 17px/1.4 var(--txt);
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
 svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 button { font: inherit; color: inherit; cursor: pointer; }
-button:focus-visible, input:focus-visible { outline: 3px solid var(--oro); outline-offset: 2px; }
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid var(--oro); outline-offset: 2px; }
 h1, h2, h3 { font-family: var(--disp); font-weight: 800; letter-spacing: .02em; margin: 0; }
 
 #top { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 3px solid var(--oro); background: var(--sup); }
@@ -143,3 +143,12 @@ body.libreta #vista { overflow: hidden; padding: 0; display: flex; flex-directio
 [data-tema=claro] .ba.gol { background: #0a7342; color: #fff; }
 [data-tema=claro] .mk { box-shadow: 0 0 0 1px rgba(13, 20, 32, .35); }
 .nota a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+
+/* Novedades */
+.campo textarea { display: block; width: 100%; margin-top: 6px; min-height: 130px; resize: vertical; border-radius: 12px; border: 2px solid var(--linea); background: var(--fondo); color: var(--texto); font: inherit; font-weight: 400; padding: 10px 12px; }
+.pie-of.nov { color: var(--suave); }
+.pie-of.nov span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pie-of.nov.bien { color: var(--verde); } .pie-of.nov.mal { color: var(--rojo); } .pie-of.nov.cola, .pie-of.nov.borrador { color: var(--oro); }
+.dif { display: flex; gap: 12px; align-items: center; padding: 10px 2px; border-bottom: 1px solid var(--linea); min-height: 52px; }
+.dif input { width: 24px; height: 24px; flex: none; accent-color: var(--oro); }
+.dif small { display: block; color: var(--suave); font-size: 15px; }

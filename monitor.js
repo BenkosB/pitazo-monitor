@@ -6,7 +6,7 @@
   const T = window.Torneo, ES = window.Escudos, Nube = window.Nube, V = window.Vistas, DP = window.Deportes, TJ = window.Tarjeta, Envivo = window.Envivo, QR = window.qrcode;
   const Cap = window.Capacitor;
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
-  const VERSION = '3.2.1';
+  const VERSION = '3.3.0';
   const AppP = nativo && Cap.Plugins ? Cap.Plugins.App : null;
   const Share = nativo && Cap.Plugins ? Cap.Plugins.Share : null;
   const FS = nativo && Cap.Plugins ? Cap.Plugins.Filesystem : null;

@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const T = window.Torneo, ES = window.Escudos, PL = window.Planilla, V = window.Vistas, DP = window.Deportes, Tarjeta = window.Tarjeta, Tema = window.Tema, Envivo = window.Envivo, Cronica = window.Cronica, Medios = window.Medios, Excel = window.Excel, Historial = window.Historial;
+  const T = window.Torneo, ES = window.Escudos, PL = window.Planilla, V = window.Vistas, DP = window.Deportes, Tarjeta = window.Tarjeta, Tema = window.Tema, Envivo = window.Envivo, Cronica = window.Cronica, Medios = window.Medios, Excel = window.Excel, Historial = window.Historial, Nov = window.Novedades;
   const Cap = window.Capacitor;
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const plug = (n) => (nativo && Cap.Plugins ? Cap.Plugins[n] : null);
@@ -90,7 +90,7 @@
         if (d && Array.isArray(d.torneos)) db = Object.assign(db, d);
       } catch (e) { toast('No se pudieron leer los datos guardados.'); }
     }
-    for (const t of db.torneos) { T.normalizar(t); if (T.limpiarFaseFinal(t)) faseLimpiada = true; }
+    for (const t of db.torneos) { T.normalizar(t); Nov.migrar(t); if (T.limpiarFaseFinal(t)) faseLimpiada = true; }
     if (!db.dispositivo) db.dispositivo = T.uid();
     if (db.perfil && db.perfil.id && Nube) Nube.fijarOrg(db.perfil.registrado ? db.perfil.id : null);
   }
@@ -100,7 +100,7 @@
   function guardar(inmediato, sinPublicar) {
     clearTimeout(tGuardar);
     if (LINK) {
-      const hacerL = () => { try { localStorage.setItem('pitazo_arb_' + LINK.token, JSON.stringify({ partidos: LINK.partidos.map(partido).filter(Boolean) })); } catch (e) { /* sin espacio */ } };
+      const hacerL = guardarLink;
       programarEnvio();
       if (inmediato) { hacerL(); return Promise.resolve(); }
       tGuardar = setTimeout(hacerL, 250);
@@ -126,7 +126,7 @@
 
   // ---------- Monitor en vivo (publicación en el servidor) ----------
   const MONITOR_URL = 'https://benkosb.github.io/pitazo-monitor/';
-  const VERSION = '3.2.1';
+  const VERSION = '3.3.0';
   const Nube = window.Nube;
   let tPub = null, pubEnCurso = false, pubPendiente = false;
   const estadoPub = { ok: null, txt: '', hora: 0 };
@@ -141,6 +141,7 @@
   function paqueteMonitor(t) {
     const datos = JSON.parse(JSON.stringify(t));
     delete datos.monitor; delete datos.links; delete datos.inscripciones; delete datos.medios;
+    delete datos.novedades; delete datos.informes; // privadas: van por su propio camino
     const escudos = {};
     for (const e of datos.equipos) {
       if (e.escudo && e.escudo.tipo === 'img') { escudos[e.id] = e.escudo.src; e.escudo = { tipo: 'img', ref: true }; }
@@ -161,6 +162,7 @@
   // Copia de un partido lista para el servidor: el reloj en marcha se manda como segundos transcurridos.
   function paquetePartido(orig) {
     const q = JSON.parse(JSON.stringify(orig));
+    delete q.novedades;
     if (q.estado === 'envivo' && q.reloj) {
       q.reloj.alPublicar = transcurrido(orig);
       q.reloj.desde = null;
@@ -172,6 +174,7 @@
   // Partido que llega del servidor → partido usable en este celular (reloj local).
   function restaurarPartido(d, actualizadoLocal) {
     const n = JSON.parse(JSON.stringify(d));
+    delete n.novedades;
     if (n.reloj && n.reloj.alPublicar != null) {
       n.reloj.transcurrido = n.reloj.alPublicar;
       n.reloj.desde = n.reloj.corriendo ? actualizadoLocal : null;
@@ -370,7 +373,7 @@
     t.partidos = ps;
     // Lo demás (nombre, deporte, reglas, llave, rondas libres…)
     for (const k of Object.keys(datos)) {
-      if (['equipos', 'partidos', 'publicado', 'firmaEscudos', 'id', 'monitor', 'links', 'inscripciones', 'medios'].indexOf(k) >= 0) continue;
+      if (['equipos', 'partidos', 'publicado', 'firmaEscudos', 'id', 'monitor', 'links', 'inscripciones', 'medios', 'novedades', 'informes'].indexOf(k) >= 0) continue;
       if (enviado && Sinc.firma(pqAhora[k]) !== Sinc.firma(enviado[k])) continue;
       if (Sinc.firma(t[k]) !== Sinc.firma(datos[k])) { t[k] = JSON.parse(JSON.stringify(datos[k])); hubo = true; }
     }
@@ -963,21 +966,115 @@
       } else if (!(await compartirArchivoWeb(new Blob([bytes], { type: mime }), nombre, mime, texto))) descargar('data:' + mime + ';base64,' + b64, nombre);
     } catch (e) { if (!/cancel|abort/i.test(String(e && (e.message || e.name)))) toast('No se pudo compartir el archivo.'); }
   }
+  // Sube lo que escribió este coordinador. Si otro administrador lo cambió antes, se guarda su texto para elegir.
+  let enviandoNov = false;
+  async function enviarNovedades(t) {
+    if (LINK || enviandoNov || !Nube || !t.monitor || !t.monitor.activo) return;
+    const ids = Nov.porEnviar(t);
+    if (!ids.length) return;
+    enviandoNov = true;
+    try {
+      for (const id of ids) {
+        const antes = t.novedades[id];
+        const r = await Nube.novedadGuardar(t.monitor.codigo, t.monitor.secreto, id, antes.texto, antes.v);
+        if (r && !r.conflicto && t.novedades[id] !== antes) { t.novedades[id].v = r.version; continue; } // se volvió a editar mientras se enviaba
+        if (Nov.recibirTexto(t, r) && r.conflicto) toast('Otro administrador también escribió novedades de un partido. Abre su planilla para elegir el texto.', 7000);
+      }
+      guardar(false, true);
+    } catch (e) { /* sin conexión: se reintenta al recoger */ } finally { enviandoNov = false; }
+  }
+
+  // Link «Planillar el partido»: en qué va lo que el árbitro mandó.
+  function estadoLinkNov(p) {
+    const i = Nov.deEste(torneo(), p.id).pop();
+    if (!i) return 'El organizador las aprueba antes de que salgan en la planilla oficial.';
+    if (i.estado === 'devuelto') return 'El organizador las devolvió: ' + esc(i.motivo || '') + ' Corrígelas y vuelve a enviarlas.';
+    return i.estado === 'aprobado' ? 'Aprobadas por el organizador.' : 'Enviadas: falta que el organizador las apruebe.';
+  }
+
+  // Revisión de lo que mandó el árbitro: aprobar (y decidir el texto de la planilla) o devolver.
+  function tarjetaInforme(i) {
+    const p = partido(i.partido); if (!p) return '';
+    const sub = [i.arbitro, i.difs && i.difs.length ? i.difs.length + (i.difs.length === 1 ? ' diferencia' : ' diferencias') : ''].filter(Boolean).join(' · ');
+    return `<div class="tarjeta borde-edit" style="display:flex;gap:10px;align-items:center"><div style="flex:1;min-width:0"><b>Novedades del árbitro</b><div class="nota" style="margin:0">${esc(nombreEq(p.local))} vs ${esc(nombreEq(p.visita))}${sub ? ' · ' + esc(sub) : ''}</div></div><button class="btn naranja" data-inf="${esc(i.id)}">Revisar</button></div>`;
+  }
+  function enlazarInformes() {
+    $$('[data-inf]').forEach(b => { b.onclick = () => { const i = (torneo().informes || {})[b.dataset.inf]; if (i) hojaInforme(i); }; });
+  }
+  function hojaInforme(i) {
+    const t = torneo(), p = partido(i.partido);
+    if (!p) return;
+    const m = mk(p), mio = Nov.texto(t, p.id), suyo = String(i.texto || '');
+    const difs = Array.isArray(i.difs) ? i.difs : [];
+    const chocan = !!(mio && suyo && Nov.unir(mio, suyo) !== mio);
+    let modo = chocan ? null : 'arbitro';
+    abrirHoja(`<h3>Novedades del árbitro</h3>
+      <p class="nota" style="margin:0 0 8px"><b>${esc(nombreEq(p.local))} ${m[p.local]} - ${m[p.visita]} ${esc(nombreEq(p.visita))}</b><br>${i.arbitro ? 'Enviadas por <b>' + esc(i.arbitro) + '</b> · ' : ''}${esc(new Date(i.actualizado).toLocaleString('es-CO'))}</p>
+      ${difs.length ? `<div class="aviso-suave"><b>Reporta que no coincide:</b><div class="tabla-wrap" style="margin:8px 0"><table class="t"><thead><tr><th class="izq">Dato</th><th>Árbitro</th><th>Oficial</th></tr></thead><tbody>${difs.map(d => `<tr><td class="izq">${esc(d.que)}<small class="nota" style="display:block;margin:0">${esc(d.equipo)}</small></td><td><b>${esc(d.mia)}</b></td><td>${esc(d.of)}</td></tr>`).join('')}</tbody></table></div>El marcador no cambia solo. Si el árbitro tiene razón, corrige el partido.</div>` : ''}
+      <div class="paso-t">Lo que escribió</div><div class="tarjeta" style="white-space:pre-wrap;margin-bottom:12px" id="infTxt">${suyo ? esc(suyo) : '<span class="nota">No escribió novedades, solo reportó las diferencias.</span>'}</div>
+      ${chocan ? `<div class="aviso-suave"><b>Ya habías escrito otra cosa:</b><p style="margin:4px 0 8px;white-space:pre-wrap">${esc(mio)}</p>¿Qué sale en la planilla?</div>
+      <div class="chips" id="infModo"><button class="chip" data-mo="arbitro">Lo del árbitro</button><button class="chip" data-mo="mio">Lo mío</button><button class="chip" data-mo="ambos">Los dos</button></div>` : ''}
+      <label class="campo">Así saldrá en la planilla<textarea id="infFin" rows="5" ${chocan ? 'disabled placeholder="Elige primero una opción."' : ''}>${chocan ? '' : esc(suyo ? Nov.unir(mio, suyo) : mio)}</textarea></label>
+      <p class="nota" id="infMsg" role="status" style="margin:-4px 0 10px">Si cambias el texto, el árbitro verá cómo quedó.</p>
+      <label class="campo">Mensaje para el árbitro <span class="nota">(obligatorio si lo devuelves)</span><input id="infMot" maxlength="300" placeholder="Ej.: falta el minuto de la expulsión"></label>
+      <div class="fila-btns"><button class="btn claro" data-dev>Devolver</button><button class="btn verde" data-apr ${chocan ? 'disabled' : ''}>Aprobar</button></div>`, (pn) => {
+      const fin = $('#infFin', pn), msg = $('#infMsg', pn), apr = pn.querySelector('[data-apr]');
+      const contar = () => { const n = fin.value.trim().length; const mal = n > Nov.MAX; msg.textContent = mal ? 'Te pasaste por ' + (n - Nov.MAX) + ' letras: en la planilla caben ' + Nov.MAX + '.' : 'Si cambias el texto, el árbitro verá cómo quedó.'; msg.style.color = mal ? 'var(--rojo)' : ''; apr.disabled = mal || !modo; };
+      fin.oninput = contar;
+      $$('[data-mo]', pn).forEach(b => { b.onclick = () => {
+        modo = b.dataset.mo; $$('[data-mo]', pn).forEach(x => x.classList.toggle('on', x === b));
+        fin.disabled = false; fin.value = modo === 'mio' ? mio : modo === 'ambos' ? Nov.unir(mio, suyo) : suyo; contar();
+      }; });
+      const resolver = async (accion) => {
+        const mot = $('#infMot', pn).value.trim();
+        if (accion === 'devolver' && mot.length < 3) { $('#infMot', pn).focus(); toast('Escribe por qué lo devuelves.'); return; }
+        const bs = $$('[data-dev],[data-apr]', pn); bs.forEach(b => { b.disabled = true; });
+        try {
+          const r = await Nube.informeResolver(t.monitor.codigo, t.monitor.secreto, i.id, i.version, accion, fin.value.trim(), mot);
+          if (r.informe) Nov.recibirInforme(t, r.informe);
+          if (r.novedad) t.novedades = Object.assign({}, t.novedades, { [r.novedad.partido]: { texto: r.novedad.texto, v: r.novedad.version } });
+          guardar(true, true); cerrarHoja(); render();
+          toast(r.conflicto ? 'Esto cambió mientras lo revisabas. Ábrelo de nuevo.' : accion === 'aprobar' ? 'Aprobadas: ya salen en la planilla.' : 'Devueltas al árbitro.', 4000);
+        } catch (e) { toast('No se pudo guardar: ' + e.message, 6000); bs.forEach(b => { b.disabled = false; }); contar(); }
+      };
+      pn.querySelector('[data-dev]').onclick = () => resolver('devolver');
+      apr.onclick = () => resolver('aprobar');
+    });
+  }
+
   function hojaPlanilla(p) {
     const t = torneo();
+    const porRevisar = LINK ? [] : Nov.pendientes(t, p.id), otroTxt = LINK ? null : Nov.otro(t, p.id);
     abrirHoja(`<h3>Planilla oficial</h3>
       <p class="nota" style="margin:0 0 8px">Se arma con los jugadores que llegaron, los goles, las tarjetas con su minuto, las faltas acumulativas y los tiempos muertos. Completa los oficiales del partido si faltan.</p>
       ${camposOficiales(p, 'po')}
-      <label class="campo">Novedades y observaciones de los árbitros <span class="nota">(opcional)</span><textarea id="poNov" rows="4" maxlength="600" placeholder="Incidentes, protestas, lesiones, informe arbitral… Si lo dejas vacío, la planilla trae los renglones para escribir a mano.">${esc(p.novedades || '')}</textarea></label>
-      <div class="fila-btns"><button class="btn claro" data-no>Cerrar</button><button class="btn naranja" data-si>${ICO.compartir} Generar PDF</button></div>`, (pn) => {
-      const leerNov = () => { const v = $('#poNov', pn).value.trim().slice(0, 600); if (v) p.novedades = v; else delete p.novedades; };
+      ${porRevisar.length ? `<div class="aviso-suave"><b>El árbitro mandó novedades y no las has revisado.</b> No saldrán en la planilla hasta que las apruebes.<button class="btn naranja ancho" data-rev style="margin-top:8px">Revisar novedades</button></div>` : ''}
+      ${otroTxt ? `<div class="aviso-suave"><b>Otro administrador escribió:</b><p style="margin:4px 0 8px;white-space:pre-wrap">${esc(otroTxt.texto || '(nada)')}</p><div class="fila-btns"><button class="btn claro" data-otro>Usar ese</button><button class="btn claro" data-ambos>Usar los dos</button></div><p class="nota" style="margin:8px 0 0">Si no eliges, queda el tuyo.</p></div>` : ''}
+      <label class="campo">Novedades y observaciones de los árbitros <span class="nota">(opcional)</span><textarea id="poNov" rows="4" maxlength="600" placeholder="Incidentes, protestas, lesiones, informe arbitral… Si lo dejas vacío, la planilla trae los renglones para escribir a mano.">${esc(Nov.texto(t, p.id))}</textarea></label>
+      <p class="nota" style="margin:-4px 0 10px">${LINK ? estadoLinkNov(p) : 'Privado: solo lo ven los administradores del torneo y quien reciba la planilla.'}</p>
+      ${LINK ? '<button class="btn suave ancho" data-envnov style="margin-bottom:10px">Enviar novedades al organizador</button>' : ''}
+      <div class="fila-btns"><button class="btn claro" data-no>Cerrar</button><button class="btn naranja" data-si>${ICO.compartir} ${porRevisar.length ? 'Generar sin revisar' : 'Generar PDF'}</button></div>`, (pn) => {
+      const leerNov = () => { if (Nov.fijar(t, p.id, $('#poNov', pn).value) && !LINK) enviarNovedades(t); };
+      const poner = (x) => { if (x.length > Nov.MAX) toast('Los dos textos juntos pasan de ' + Nov.MAX + ' letras: recorta el que quieras.', 5000); $('#poNov', pn).value = x; };
+      if (otroTxt) {
+        const mio = Nov.texto(t, p.id);
+        pn.querySelector('[data-otro]').onclick = () => poner(otroTxt.texto);
+        pn.querySelector('[data-ambos]').onclick = () => poner(Nov.unir(mio, otroTxt.texto));
+      }
+      if (porRevisar.length) pn.querySelector('[data-rev]').onclick = () => { leerOficiales(p, pn); leerNov(); guardar(true); hojaInforme(porRevisar[0]); };
+      if (LINK) pn.querySelector('[data-envnov]').onclick = async (ev) => {
+        const b = ev.currentTarget; leerNov(); guardar(true);
+        if (!Nov.texto(t, p.id)) { toast('Escribe las novedades antes de enviarlas.'); return; }
+        b.disabled = true;
+        try { Nov.recibirInforme(t, await Nube.informeEnviar(LINK.token, p.id, Nov.texto(t, p.id), [], LINK.nombre)); toast('Enviadas. El organizador debe aprobarlas.'); cerrarHoja(); } catch (e) { toast('No se pudieron enviar: ' + e.message, 5000); b.disabled = false; }
+      };
       pn.querySelector('[data-no]').onclick = () => { leerOficiales(p, pn); leerNov(); guardar(true); cerrarHoja(); };
       pn.querySelector('[data-si]').onclick = async (ev) => {
         leerOficiales(p, pn); leerNov(); guardar(true);
         const b = ev.currentTarget; b.disabled = true; b.textContent = 'Generando…';
         try {
           const g = T.ganador(p, t);
-          const r = await Medios.planilla({ t, p, nombreEq, equipo, banner: t.medios && t.medios.banner, ganador: g ? nombreEq(g) : (p.estado === 'finalizado' ? 'Empate' : '') });
+          const r = await Medios.planilla({ t, p, novedades: LINK ? (Nov.deEste(t, p.id).filter(i => i.estado === 'aprobado').pop() || {}).final : Nov.texto(t, p.id), nombreEq, equipo, banner: t.medios && t.medios.banner, ganador: g ? nombreEq(g) : (p.estado === 'finalizado' ? 'Empate' : '') });
           const pdf = Medios.pdfDeCanvas(r.canvas, r.ancho, r.alto);
           const nombre = ('planilla-' + nombreEq(p.local) + '-vs-' + nombreEq(p.visita)).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').slice(0, 60) + '.pdf';
           await compartirArchivo(pdf, nombre, 'application/pdf', 'Planilla ' + nombreEq(p.local) + ' vs ' + nombreEq(p.visita));
@@ -1134,7 +1231,7 @@
     clearTimeout(tRecoger);
     const t = torneo();
     if (LINK || !t || !t.monitor || !t.monitor.activo || !Nube) return;
-    tRecoger = setTimeout(() => recoger(), ms != null ? ms : (linksActivos(t).some(l => l.tipo !== 'consulta') ? 6000 : 90000));
+    tRecoger = setTimeout(() => recoger(), ms != null ? ms : (linksActivos(t).some(l => l.tipo !== 'consulta') ? 6000 : linksActivos(t).length ? 20000 : 90000));
   }
 
   async function recoger(silencioso) {
@@ -1145,6 +1242,7 @@
     try {
       const r = await Nube.recoger(t.monitor.codigo, t.monitor.secreto, t.monitor.recogido || null);
       const hubo = aplicarRecogida(t, r);
+      enviarNovedades(t);
       t.monitor.recogido = r.ahora;
       if (hubo) {
         guardar(false, false);
@@ -1180,6 +1278,13 @@
       t.inscripciones = t.inscripciones || {};
       t.inscripciones[e.id] = ins; hubo = true;
       avisos.push((ins.rol ? 'Solicitud del delegado de ' : 'Llegó la inscripción de ') + e.nombre);
+    }
+    for (const n of r.novedades || []) if (Nov.recibirTexto(t, n)) hubo = true;
+    for (const i of r.informes || []) {
+      if (!Nov.recibirInforme(t, i)) continue;
+      hubo = true;
+      const p = i.estado === 'enviado' && partido(i.partido);
+      if (p) avisos.push('Novedades del árbitro: ' + nombreEq(p.local) + ' vs ' + nombreEq(p.visita));
     }
     const lk = (r.links || []).map(l => ({ token: l.token, tipo: l.tipo, partidos: l.partidos || [], equipo: l.equipo, nombre: l.nombre || '', expira: l.expira }));
     if (JSON.stringify(lk) !== JSON.stringify(linksActivos(t))) { t.links = lk; hubo = true; }
@@ -1305,6 +1410,9 @@
 
   // ---------- Modo árbitro (página web del link) ----------
   let tEnv = null, envEnCurso = false, envPend = false;
+  function guardarLink() {
+    try { localStorage.setItem('pitazo_arb_' + LINK.token, JSON.stringify({ partidos: LINK.partidos.map(partido).filter(Boolean), novedades: torneo().novedades })); } catch (e) { /* sin espacio */ }
+  }
   function programarEnvio() { clearTimeout(tEnv); tEnv = setTimeout(enviarPlanillas, 500); }
   async function enviarPlanillas() {
     if (!LINK || LINK.cerrado) return;
@@ -1321,7 +1429,7 @@
         LINK.enviado[id] = hashTexto(JSON.stringify(p));
       }
       estadoPub.ok = true; estadoPub.hora = Date.now(); estadoPub.txt = 'Enviado';
-      try { localStorage.setItem('pitazo_arb_' + LINK.token, JSON.stringify({ partidos: LINK.partidos.map(partido).filter(Boolean) })); } catch (e) { /* sin espacio */ }
+      guardarLink();
     } catch (e) {
       estadoPub.ok = false; estadoPub.txt = e.message;
       if (/desactivó|venció|no sirve/.test(e.message)) { LINK.cerrado = e.message; toast(e.message, 8000); render(); }
@@ -1354,6 +1462,10 @@
       if (loc && partidoValido(loc) && (loc.planillaVersion || 0) >= (t.partidos[i].planillaVersion || 0)) t.partidos[i] = loc;
     }
     LINK.expira = r.expira; LINK.nombre = r.nombre || '';
+    delete t.novedades; delete t.informes;
+    if (borr && borr.novedades && typeof borr.novedades === 'object') t.novedades = borr.novedades;
+    Nov.migrar(t);
+    for (const i of r.informes || []) { Nov.recibirInforme(t, i); if (!Nov.texto(t, i.partido) && i.texto) { t.novedades = t.novedades || {}; t.novedades[i.partido] = { texto: i.texto, v: 0 }; } }
     t.config = Object.assign(T.configDefecto(), t.config || {});
     T.normalizar(t);
     db = { torneos: [t], actual: t.id, gemini: '', modelo: '' };
@@ -1598,6 +1710,7 @@
       const e = equipo(eid); if (!e) continue;
       h += `<div class="tarjeta borde-edit" style="display:flex;gap:10px;align-items:center">${escudo(eid, 36)}<div style="flex:1"><b>${t.inscripciones[eid].rol ? 'Solicitud del delegado' : 'Llegó la inscripción'} de ${esc(e.nombre)}</b><div class="nota" style="margin:0">${t.inscripciones[eid].delegado ? esc(t.inscripciones[eid].delegado) + ' · ' : ''}${t.inscripciones[eid].jugadores.length} jugadores en la lista</div></div><button class="btn naranja" data-ins="${esc(eid)}">Revisar</button></div>`;
     }
+    for (const i of Nov.pendientes(t)) h += tarjetaInforme(i);
     if (camp) {
       h += `<div class="campeon">${escudo(camp, 90)}<div class="etq na" style="margin-top:10px">Campeón</div><h2>${esc(nombreEq(camp))}</h2></div>`;
     }
@@ -1632,6 +1745,7 @@
     $view.innerHTML = h;
     enlazarPartidos();
     $$('[data-ir]').forEach(b => { b.onclick = () => ir(b.dataset.ir); });
+    enlazarInformes();
     $$('[data-ins]').forEach(b => { b.onclick = () => { const e = equipo(b.dataset.ins); if (e) hojaInscripcion(e); }; });
     $$('[data-tor]').forEach(b => { b.onclick = () => { if (b.dataset.tor === db.actual) return; db.actual = b.dataset.tor; guardar(); programarRecoger(500); programarSinc(500); render(); }; });
     $('#torNuevo').onclick = () => abrir({ tipo: 'nuevo' });
@@ -3492,6 +3606,7 @@
         <label class="campo">${esc(nombreEq(p.local))}<select id="raL">${opcionesArquero(p.local, (p.arqueros || {})[p.local] || '')}</select></label>
         <label class="campo">${esc(nombreEq(p.visita))}<select id="raV">${opcionesArquero(p.visita, (p.arqueros || {})[p.visita] || '')}</select></label>
         <p class="nota" style="margin:0">Opcional: es solo para la estadística personal; la valla menos vencida cuenta los goles del equipo.</p></div>`}
+      ${LINK ? '' : Nov.pendientes(t, p.id).map(tarjetaInforme).join('')}
       ${DP.etiquetas(t).modo === 'equipo' && fam() !== 'ajedrez' ? `<button class="btn naranja ancho" id="planillaPdf" style="margin-bottom:10px">${ICO.compartir} Planilla oficial (PDF)</button>` : ''}
       <div class="fila-btns"><button class="btn suave" id="mvpB">Cambiar figura</button><button class="btn claro" id="reabrir">Reabrir partido</button></div>
       ${posteriores.empezados ? '<p class="nota">No se puede reabrir: la fase siguiente ya empezó.</p>' : ''}`}`;
@@ -3509,6 +3624,7 @@
       return;
     }
     enlazarLinea(p);
+    enlazarInformes();
     if ($('#planillaPdf')) $('#planillaPdf').onclick = () => hojaPlanilla(p);
     const cambiarArq = (eq, val) => { p.arqueros = p.arqueros || {}; p.arqueros[eq] = val || null; guardar(); toast('Arquero actualizado.'); };
     if ($('#raL')) $('#raL').onchange = (e) => cambiarArq(p.local, e.target.value);
@@ -4030,8 +4146,10 @@
       const existe = db.torneos.find(x => x.id === t.id);
       if (existe && !(await confirmar(`Ya tienes «${existe.nombre}». Se reemplazará por la copia del respaldo.`, 'Reemplazar', true))) return;
       t.config = Object.assign(T.configDefecto(), t.config || {});
+      Nov.migrar(t);
       // un respaldo sin claves no debe borrar el monitor que este teléfono ya administra
       if (existe && !t.monitor && existe.monitor) { t.monitor = existe.monitor; t.links = existe.links; }
+      if (t.monitor) t.monitor.recogido = null; // vuelve a traer solicitudes y novedades
       db.torneos = db.torneos.filter(x => x.id !== t.id).concat([t]);
       db.actual = t.id; guardar(true); ir('inicio');
       toast('Respaldo importado: ' + t.nombre);

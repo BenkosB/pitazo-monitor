@@ -1,7 +1,7 @@
 /* Pitazo Árbitro — la libreta del árbitro (el papel doblado: una mitad por equipo).
    Lo oficial lo anota el coordinador en Pitazo; aquí el árbitro lleva sus propias anotaciones y su
    cronómetro, y las compara con lo oficial. Entra con el mismo link de árbitro que comparte el organizador
-   y solo lee el partido: nunca escribe en él. */
+   y solo lee el partido: nunca escribe en él. Lo único que envía son las novedades, que el coordinador aprueba. */
 (function () {
   'use strict';
 
@@ -10,7 +10,7 @@
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const plug = (n) => (nativo && Cap.Plugins ? Cap.Plugins[n] : null);
   const AppP = plug('App'), Share = plug('Share'), Haptics = plug('Haptics'), Despierto = plug('KeepAwake');
-  const VERSION = '1.3.2';
+  const VERSION = '1.4.0';
   const CLAVE = 'pitazo_arbitro_v1';
   const CADA = 15000; // consulta de lo oficial mientras hay un partido abierto
 
@@ -29,6 +29,7 @@
     mano: '<svg viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></svg>',
     compartir: '<svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
     recargar: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg>',
+    hoja: '<svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM9 12h7M9 16h7M9 8h3"/></svg>',
     t: '<svg viewBox="0 0 24 24"><path d="M5 5h14M12 5v14"/></svg>'
   };
   const TIPOS = {
@@ -90,7 +91,8 @@
     }
     T.normalizar(t);
     const prev = db.links[token] || {};
-    db.links[token] = { token, nombre: r.nombre || prev.nombre || '', expira: r.expira || null, partidos: (r.partidos || []).filter(id => t.partidos.some(p => p.id === id)), torneo: t, cargado: Date.now(), agregado: prev.agregado || Date.now() };
+    db.links[token] = { token, nombre: r.nombre || prev.nombre || '', expira: r.expira || null, partidos: (r.partidos || []).filter(id => t.partidos.some(p => p.id === id)), torneo: t, informes: Array.isArray(r.informes) ? r.informes : [], cargado: Date.now(), agregado: prev.agregado || Date.now() };
+    avisarRespuestas(prev.informes, db.links[token]);
     guardar();
     return db.links[token];
   }
@@ -170,6 +172,131 @@
     return { filas, difs: filas.filter(f => !f.ok).length, of, mia };
   }
 
+  // ---------- Novedades y observaciones ----------
+  // Se escriben aquí, se comparan con lo oficial y se envían; el coordinador las aprueba o las devuelve.
+  const MAX_NOV = 600;
+  const informeDe = (l, pid) => ((l && l.informes) || []).find(i => i.partido === pid) || null;
+  function borrador() { const lb = libreta(); if (!lb.nov) lb.nov = { texto: '', nombre: '', cola: null };
+    const i = informeDe(L(), estado.pid);
+    if (!lb.nov.texto.trim() && i && i.texto && $hoja.hidden) lb.nov.texto = i.texto; // otro celular con el mismo link
+    return lb.nov;
+  }
+  function estadoNovedades() {
+    const i = informeDe(L(), estado.pid), n = borrador();
+    if (n.cola) return { k: 'cola', et: 'Se enviarán cuando haya señal' };
+    if (n.error) return { k: 'mal', et: n.error };
+    if (!i) return n.texto.trim() ? { k: 'borrador', et: 'Escritas, sin enviar' } : { k: 'nada', et: 'Sin escribir' };
+    if (i.estado === 'devuelto') return { k: 'mal', et: 'Devueltas: ' + (i.motivo || 'revísalas') };
+    if (n.texto.trim() !== i.texto) return { k: 'borrador', et: 'Tienes cambios sin enviar' };
+    return i.estado === 'aprobado' ? { k: 'bien', et: 'Aprobadas por el coordinador' } : { k: 'espera', et: 'Enviadas, falta que las aprueben' };
+  }
+  function avisarRespuestas(antes, l) {
+    for (const i of l.informes) {
+      const a = (antes || []).find(x => x.id === i.id);
+      if (!a || a.estado === i.estado || a.version >= i.version) continue;
+      if (i.estado === 'aprobado') aviso('El coordinador aprobó tus novedades.', 5000);
+      else if (i.estado === 'devuelto') aviso('El coordinador devolvió tus novedades: ' + (i.motivo || ''), 7000);
+    }
+  }
+  function tarjetaNovedades() {
+    const e = estadoNovedades(), i = informeDe(L(), estado.pid), n = borrador();
+    const color = { bien: 'var(--verde)', mal: 'var(--rojo)', cola: 'var(--oro)', borrador: 'var(--oro)' }[e.k];
+    return `<div class="tarjeta"><h2>Novedades y observaciones</h2>
+      <p class="nota" ${color ? `style="color:${color}"` : ''}><b>${esc(e.et)}</b></p>
+      ${n.texto.trim() ? `<p style="white-space:pre-wrap;margin:0 0 8px">${esc(n.texto.trim())}</p>` : ''}
+      ${i && i.estado === 'aprobado' && i.final !== i.texto ? `<p class="nota"><b>En la planilla quedó así:</b></p><p style="white-space:pre-wrap;margin:0 0 8px">${esc(i.final || '(sin novedades)')}</p>` : ''}
+      ${i && i.estado === 'aprobado' && i.motivo ? `<p class="nota">Mensaje del coordinador: ${esc(i.motivo)}</p>` : ''}
+      <button class="btn ${e.k === 'nada' || e.k === 'mal' || e.k === 'borrador' ? 'oro' : ''} ancho" data-nov>${ICO.hoja} ${e.k === 'nada' ? 'Escribir novedades' : 'Ver o corregir'}</button></div>`;
+  }
+  function enlazarNovedades() { $$('[data-nov]').forEach(b => { b.onclick = () => hojaNovedades(false); }); }
+
+  function hojaNovedades(alTerminar) {
+    const p = par(), n = borrador(), i = informeDe(L(), estado.pid), e = estadoNovedades();
+    const nombre = n.nombre || (i && i.arbitro) || L().nombre || (p.oficiales || {}).arbitro || '';
+    abrirHoja(`<h3>Novedades y observaciones</h3>
+      <p class="nota">${alTerminar ? '<b>El partido terminó.</b> ' : ''}Incidentes, protestas, lesiones o informe arbitral. El coordinador las aprueba y salen en la planilla.</p>
+      ${e.k === 'mal' ? `<p class="nota" style="color:var(--rojo)"><b>${esc(e.et)}</b></p>` : ''}
+      <label class="campo">Novedades<textarea id="nvTxt" rows="6" maxlength="${MAX_NOV}" placeholder="Ej.: al minuto 15 del segundo tiempo se suspendió el partido 5 minutos por falta de luz.">${esc(n.texto)}</textarea></label>
+      <p class="nota" id="nvMsg" role="status"></p>
+      <label class="campo">Tu nombre<input id="nvNom" maxlength="60" autocomplete="name" value="${esc(nombre)}"></label>
+      <div class="fila"><button class="btn" data-no>Guardar y cerrar</button><button class="btn oro" data-env>Enviar</button></div>
+      <button class="btn-link" data-sin style="width:100%;margin-top:6px">No hubo novedades</button>`, (pn) => {
+      const tx = $('#nvTxt', pn), nm = $('#nvNom', pn), msg = $('#nvMsg', pn);
+      const contar = () => { msg.textContent = tx.value.length > MAX_NOV - 100 ? 'Quedan ' + (MAX_NOV - tx.value.length) + ' letras.' : 'Se guarda mientras escribes.'; msg.style.color = ''; };
+      const leer = () => { n.texto = tx.value.slice(0, MAX_NOV); n.nombre = nm.value.trim(); guardar(); };
+      tx.oninput = () => { leer(); contar(); }; nm.oninput = leer; contar();
+      $('[data-no]', pn).onclick = () => { leer(); cerrarHoja(); render(); };
+      $('[data-sin]', pn).onclick = () => { if (!tx.value.trim()) tx.value = 'Sin novedades.'; else { msg.textContent = 'Ya escribiste algo: bórralo si no hubo novedades.'; msg.style.color = 'var(--rojo)'; return; } leer(); $('[data-env]', pn).click(); };
+      $('[data-env]', pn).onclick = async (ev) => {
+        leer();
+        const b = ev.currentTarget; b.disabled = true; b.textContent = 'Comparando…';
+        const tk = estado.token, pid = estado.pid;
+        try { await cargarLink(tk); delete L().sinRed; } catch (err) {
+          if (err.definitivo) { msg.textContent = err.message; msg.style.color = 'var(--rojo)'; b.disabled = false; b.textContent = 'Enviar'; return; }
+        }
+        if ($hoja.hidden || estado.pid !== pid || !par()) return; // la persona cerró o cambió de partido
+        if (par().estado === 'pendiente') { msg.textContent = 'El coordinador todavía no ha empezado este partido.'; msg.style.color = 'var(--rojo)'; b.disabled = false; b.textContent = 'Enviar'; return; }
+        const difs = familia() === 'goles' && libreta().notas.length && !par().wo ? comparar().filas.filter(f => !f.ok) : [];
+        if (difs.length) { hojaDiferencias(difs); return; }
+        if (!n.texto.trim()) { msg.textContent = 'Escribe las novedades o toca «No hubo novedades».'; msg.style.color = 'var(--rojo)'; b.disabled = false; b.textContent = 'Enviar'; return; }
+        enviarNovedades([]);
+      };
+    });
+  }
+  // Pregunta qué hacer cuando la libreta y lo oficial no dicen lo mismo.
+  function hojaDiferencias(difs) {
+    const p = par(), cmp = comparar(), of = T.marcador(p, tor());
+    const mia = cmp.mia[p.local].goles + ' - ' + cmp.mia[p.visita].goles, ofi = of[p.local] + ' - ' + of[p.visita];
+    abrirHoja(`<h3>Tu libreta no coincide con lo oficial</h3>
+      <p class="nota">${mia !== ofi ? `Tu libreta dice <b>${esc(mia)}</b> y lo oficial dice <b>${esc(ofi)}</b>. ` : ''}${p.estado !== 'finalizado' ? 'El coordinador aún no termina el partido: lo oficial puede cambiar. ' : ''}Desmarca lo que no quieras reportar.</p>
+      ${difs.map((f, k) => `<label class="dif"><input type="checkbox" data-d="${k}" checked><span><b>${esc(f.que)}</b> · ${esc(f.nombre)}<small>Tu libreta: <b>${esc(f.mia)}</b> · Oficial: <b>${esc(f.of)}</b></small></span></label>`).join('')}
+      <p class="nota" id="dfMsg" role="status"></p>
+      <button class="btn oro ancho" data-env style="margin-bottom:8px">Enviar y reportar la diferencia</button>
+      <div class="fila"><button class="btn" data-lib>Corregir mi libreta</button><button class="btn" data-no>Volver</button></div>`, (pn) => {
+      const marcadas = () => $$('[data-d]', pn).filter(c => c.checked).map(c => difs[+c.dataset.d]);
+      const bt = $('[data-env]', pn);
+      $$('[data-d]', pn).forEach(c => { c.onchange = () => { bt.textContent = marcadas().length ? 'Enviar y reportar la diferencia' : 'Enviar sin reportar diferencias'; }; });
+      $('[data-lib]', pn).onclick = () => { cerrarHoja(); ir({ pest: 'libreta' }); };
+      $('[data-no]', pn).onclick = () => hojaNovedades(false);
+      bt.onclick = () => {
+        const m = marcadas();
+        if (!m.length && !borrador().texto.trim()) { $('#dfMsg', pn).textContent = 'No queda nada por enviar: escribe novedades o marca una diferencia.'; $('#dfMsg', pn).style.color = 'var(--rojo)'; return; }
+        enviarNovedades(m.map(f => ({ equipo: String(f.nombre || ''), que: String(f.que), mia: String(f.mia), of: String(f.of) })));
+      };
+    });
+  }
+  async function enviarNovedades(difs) {
+    const n = borrador(), k = estado.token + ':' + estado.pid;
+    n.cola = { texto: n.texto.trim(), difs, nombre: n.nombre || L().nombre || '' }; delete n.error;
+    guardar(); cerrarHoja();
+    const r = await despachar(k);
+    aviso(r === 'ok' ? 'Novedades enviadas. El coordinador debe aprobarlas.' : r === 'red' ? 'Sin conexión: se enviarán solas cuando vuelva la señal.' : r, 5000);
+    if (estado.vista === 'partido') render();
+  }
+  // Envía lo que quedó en cola. Devuelve 'ok', 'red' (se reintenta) o el mensaje de error.
+  const enCurso = new Set();
+  async function despachar(k) {
+    const lb = db.libretas[k], n = lb && lb.nov, tk = k.slice(0, k.indexOf(':')), pid = k.slice(k.indexOf(':') + 1);
+    if (!n || !n.cola || enCurso.has(k)) return 'red';
+    enCurso.add(k);
+    const c = n.cola;
+    try {
+      const i = await Nube.informeEnviar(tk, pid, c.texto, c.difs, c.nombre);
+      const l = db.links[tk];
+      if (l) l.informes = (l.informes || []).filter(x => x.partido !== pid).concat([i]);
+      if (n.cola === c) n.cola = null;
+      guardar(); return 'ok';
+    } catch (e) {
+      if (!e.status || e.status >= 500 || /Demasiados intentos/.test(e.message)) return 'red';
+      n.cola = null; n.error = e.message; guardar(); return e.message;
+    } finally { enCurso.delete(k); }
+  }
+  async function despacharCola() {
+    let hubo = false;
+    for (const k of Object.keys(db.libretas)) if (db.libretas[k].nov && db.libretas[k].nov.cola && await despachar(k) === 'ok') hubo = true;
+    if (hubo) { aviso('Se enviaron tus novedades pendientes.', 4000); if ($hoja.hidden) render(); }
+  }
+
   // ---------- Navegación ----------
   function ir(v) { Object.assign(estado, v); render(); }
   $atras.onclick = () => volver();
@@ -207,7 +334,7 @@
     let h = '';
     if (!links.length) {
       h += `<div class="tarjeta"><h2>Bienvenido</h2><p>Pídele al organizador del torneo el <b>link de árbitro</b> de tus partidos y pégalo aquí.</p>
-        <p class="nota">Lo oficial lo sigue anotando el coordinador en Pitazo. Aquí llevas tu propia libreta y tu cronómetro, y la app te avisa si algo no coincide con lo oficial.</p></div>`;
+        <p class="nota">Lo oficial lo sigue anotando el coordinador en Pitazo. Aquí llevas tu propia libreta y tu cronómetro, la app te avisa si algo no coincide con lo oficial, y al final envías las novedades del partido.</p></div>`;
     }
     for (const l of links) {
       const t = l.torneo;
@@ -281,6 +408,7 @@
     for (const tk of Object.keys(db.links)) {
       try { await cargarLink(tk); delete db.links[tk].error; ok++; } catch (e) { mal++; if (db.links[tk] && e.definitivo) { db.links[tk].error = e.message; guardar(); } }
     }
+    if (ok) await despacharCola();
     if (avisar) aviso(mal && !ok ? 'Sin conexión: se muestran los datos guardados.' : 'Partidos actualizados.');
     if (estado.vista === 'inicio') render();
   }
@@ -295,6 +423,12 @@
     seguirOficial();
     if (estado.pest === 'libreta' && familia() !== 'goles') estado.pest = 'oficial';
     $$('#pestanas [data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === estado.pest));
+    // Al terminar el partido se piden las novedades, una sola vez.
+    const lb = libreta();
+    if (p.estado === 'finalizado' && !p.wo && !lb.pedidas && $hoja.hidden) {
+      lb.pedidas = true; guardar();
+      if (!informeDe(L(), p.id) && !borrador().cola) setTimeout(() => { if ($hoja.hidden && par() && par().id === p.id) hojaNovedades(true); }, 300);
+    }
     if (estado.pest === 'oficial') return vistaOficial();
     if (estado.pest === 'equipos') return vistaEquipos();
     vistaLibreta();
@@ -336,12 +470,15 @@
     const pie = p.estado === 'pendiente' && !(p.eventos || []).length
       ? `<button class="pie-of" data-ofi>Oficial: el coordinador aún no empieza el partido.</button>`
       : `<button class="pie-of ${cmp.difs ? 'mal' : 'bien'}" data-ofi>Oficial <b>${m[p.local]} - ${m[p.visita]}</b> · ${cmp.difs ? cmp.difs + (cmp.difs === 1 ? ' dato no coincide' : ' datos no coinciden') + ' — ver' : 'todo coincide con tu libreta'}</button>`;
+    const en = estadoNovedades();
+    const pieNov = p.estado === 'pendiente' ? '' : `<button class="pie-of nov ${en.k}" data-nov>${ICO.hoja}<span><b>Novedades</b> · ${esc(en.et)}</span></button>`;
     $vista.innerHTML = `<div class="reloj">
         <button class="per" id="per" aria-label="Cambiar periodo">${esc(nombrePeriodo(r.periodo, cfg))}</button>
         <div class="t" id="tReloj">${mmss(segReloj(r))}<small>${esc('de ' + (r.periodo > (cfg.periodos || 2) ? (cfg.minutosProrroga || 5) : (cfg.minutosTiempo || 20)) + ' min')}</small></div>
         <button class="play ${r.corriendo ? 'pausa' : ''}" id="play" aria-label="${r.corriendo ? 'Pausar' : 'Iniciar'} cronómetro">${r.corriendo ? ICO.pausa : ICO.play}</button>
       </div>
-      <div class="mitades">${mitad(p.local)}${mitad(p.visita)}</div>${pie}`;
+      <div class="mitades">${mitad(p.local)}${mitad(p.visita)}</div>${pie}${pieNov}`;
+    enlazarNovedades();
     $('#play').onclick = () => {
       if (r.corriendo) { r.acum = segReloj(r); r.corriendo = false; r.desde = null; } else { r.corriendo = true; r.desde = Date.now(); }
       vibrar(); guardar(); render();
@@ -432,6 +569,7 @@
       const ns = lb.notas.filter(n => n.equipo === eq);
       txt += `\n${nombreEq(eq)}\n` + (ns.length ? ns.map(linea).join('\n') : 'Sin anotaciones') + '\n';
     }
+    if (borrador().texto.trim()) txt += '\nNovedades\n' + borrador().texto.trim() + '\n';
     try {
       if (Share) await Share.share({ title: 'Libreta del árbitro', text: txt, dialogTitle: 'Compartir libreta' });
       else if (navigator.share) await navigator.share({ title: 'Libreta del árbitro', text: txt });
@@ -449,6 +587,7 @@
     const hace = l.cargado ? Math.max(0, Math.round((Date.now() - l.cargado) / 1000)) : null;
     let h = `<div class="tarjeta"><div class="marc"><span class="eq">${escudo(p.local, 44)}${esc(nombreEq(p.local))}</span><b>${p.estado === 'pendiente' && !(p.eventos || []).length ? 'vs' : m[p.local] + ' - ' + m[p.visita]}</b><span class="eq">${escudo(p.visita, 44)}${esc(nombreEq(p.visita))}</span></div>
       <p class="nota centro">${p.wo && p.wo !== true ? 'W.O.: ' + esc(V.textoWO({ nombreEq }, p)) + '.' : p.estado === 'finalizado' ? 'Partido terminado.' : p.aplazado ? 'Partido aplazado.' : p.estado === 'pendiente' ? 'El coordinador aún no empieza el partido.' : 'Partido en juego.'} ${hace != null ? 'Actualizado hace ' + (hace < 60 ? hace + ' s' : Math.round(hace / 60) + ' min') + '.' : ''}${l.sinRed ? ' <b style="color:var(--rojo)">Sin conexión.</b>' : ''}</p></div>`;
+    if (p.estado !== 'pendiente') h += tarjetaNovedades();
     if (familia() === 'goles') {
       const cmp = comparar();
       h += `<div class="tarjeta"><h2>Tu libreta vs. lo oficial</h2>${cmp.difs ? `<p class="nota" style="color:var(--rojo)"><b>${cmp.difs} ${cmp.difs === 1 ? 'dato no coincide' : 'datos no coinciden'}.</b> Avísale al coordinador o revisa tu libreta.</p>` : '<p class="nota" style="color:var(--verde)"><b>Todo coincide.</b></p>'}`;
@@ -466,6 +605,7 @@
       return `<div class="ev"><span class="min">${esc(nombrePeriodo(e.tiempo || 1, cfg))} ${esc(mmss(e.seg || 0))}</span>${mk}<span><b>${esc((TIPOS[e.tipo] || { et: e.tipo }).et)}</b> ${j ? (j.numero != null ? '#' + esc(j.numero) + ' ' : '') + esc(j.nombre) : ''} <small class="nota">${esc(nombreEq(e.equipo))}</small></span></div>`;
     }).join('') : '<p class="nota">Todavía no hay anotaciones.</p>'}</div>`;
     $vista.innerHTML = h;
+    enlazarNovedades();
   }
   function seguirOficial() {
     if (tOficial) return;
@@ -478,12 +618,14 @@
     if (consultando || !estado.token) return;
     consultando = true;
     const tk = estado.token;
-    const antes = JSON.stringify(par() || null);
+    const foto = () => JSON.stringify([par() || null, informeDe(L(), estado.pid)]);
+    const antes = foto();
     let cambio = true;
     try {
       await cargarLink(tk);
-      cambio = antes !== JSON.stringify(par() || null);
+      cambio = antes !== foto();
       if (db.links[tk]) { delete db.links[tk].sinRed; delete db.links[tk].error; }
+      despacharCola();
       if (avisar) aviso('Lo oficial está al día.');
     } catch (e) {
       if (db.links[tk]) { if (e.definitivo) db.links[tk].error = e.message; else db.links[tk].sinRed = true; }

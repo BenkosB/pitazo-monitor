@@ -61,6 +61,7 @@
           /link vencido/.test(msg) ? 'Este link ya venció. Pide uno nuevo al organizador.' :
           /link invalido|no autorizado/.test(msg) ? 'Este link no sirve para esto.' :
           /no publicado/.test(msg) ? 'Primero activa el monitor del torneo.' :
+          /^novedades: /.test(msg) ? msg.slice(11, 12).toUpperCase() + msg.slice(12) + '.' :
           /foto/.test(msg) ? 'Una foto no es válida o es muy pesada.' :
           /limite de links/.test(msg) ? 'Hay demasiados links activos en este torneo.' :
           /demasiados intentos/.test(msg) ? 'Demasiados intentos seguidos desde esta conexión. Espera un rato y vuelve a intentar.' :
@@ -113,6 +114,10 @@
     planillar: (token, partido, datos) => rpc('pitazo_planillar', { p_token: token, p_partido: partido, p_datos: datos }),
     inscribir: (token, jugadores, fotos, delegado, celular) => rpc('pitazo_inscribir', { p_token: token, p_jugadores: jugadores, p_fotos: fotos || {}, p_delegado: delegado || null, p_celular: celular || null }, 45000),
     inscripcionResolver: (codigo, secreto, equipo, estado, detalle) => rpc('pitazo_inscripcion_resolver', { p_codigo: codigo, p_secreto: secreto, p_equipo: equipo, p_estado: estado, p_detalle: detalle || null }),
+    // Novedades del partido: el árbitro las envía; el coordinador las aprueba, las devuelve o escribe las suyas.
+    informeEnviar: (token, partido, texto, difs, nombre) => rpc('pitazo_informe_enviar', { p_token: token, p_partido: partido, p_texto: texto, p_difs: difs || [], p_nombre: nombre || null }, 20000),
+    informeResolver: (codigo, secreto, id, version, accion, texto, motivo) => rpc('pitazo_informe_resolver', { p_codigo: codigo, p_secreto: secreto, p_id: id, p_version: version, p_accion: accion, p_texto: texto || '', p_motivo: motivo || '' }, 20000),
+    novedadGuardar: (codigo, secreto, partido, texto, base) => rpc('pitazo_novedad_guardar', { p_codigo: codigo, p_secreto: secreto, p_partido: partido, p_texto: texto, p_base: base || 0 }, 20000),
     recoger: (codigo, secreto, desde) => rpc('pitazo_recoger', { p_codigo: codigo, p_secreto: secreto, p_desde: desde || null }, 30000),
     inscripcionBorrar: (codigo, secreto, equipo) => rpc('pitazo_inscripcion_borrar', { p_codigo: codigo, p_secreto: secreto, p_equipo: equipo }),
     fotosSubir: (codigo, secreto, fotos, borrar) => rpc('pitazo_fotos_subir', { p_codigo: codigo, p_secreto: secreto, p_fotos: fotos || {}, p_borrar: borrar || [] }, 45000),

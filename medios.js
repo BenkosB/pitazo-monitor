@@ -428,7 +428,7 @@
     txt('(incidentes, informe arbitral, protestas, lesiones)', R - 4, yN + 7.5, { al: 'right', peso: 400, tam: 6.4, color: '#555' });
     const renH = (NOV - 14) / 6;
     for (let i = 1; i < 6; i++) linea(L + 4, yN + 14 + renH * i, R - 4, yN + 14 + renH * i, 0.35);
-    const nov = String(p.novedades || '').trim();
+    const nov = String(op.novedades || '').trim();
     if (nov) {
       x.font = `400 8px ${TXT}`;
       const out = [];
