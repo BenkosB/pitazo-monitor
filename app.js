@@ -126,7 +126,7 @@
 
   // ---------- Monitor en vivo (publicación en el servidor) ----------
   const MONITOR_URL = 'https://benkosb.github.io/pitazo-monitor/';
-  const VERSION = '3.3.0';
+  const VERSION = '3.4.0';
   const Nube = window.Nube;
   let tPub = null, pubEnCurso = false, pubPendiente = false;
   const estadoPub = { ok: null, txt: '', hora: 0 };
@@ -272,6 +272,37 @@
       programarPublicacion();
     }
     render();
+  }
+
+  // El organizador decide si el torneo sale en la lista pública o solo se ve con el código.
+  function hojaVisibilidad(primera) {
+    const t = torneo(), c = t.config;
+    let pub = !!c.publico;
+    const mun = c.municipio || (db.perfil && db.perfil.municipio) || '';
+    abrirHoja(`<h3>¿Quién puede ver el torneo?</h3>
+      <label class="chk"><input type="radio" name="vis" value="0" ${pub ? '' : 'checked'}><span><b>Solo con código</b><small>Lo ve quien tenga el código o el link que tú compartes.</small></span></label>
+      <label class="chk"><input type="radio" name="vis" value="1" ${pub ? 'checked' : ''}><span><b>Público</b><small>Sale en la lista de torneos de Pitazo Monitor y de la página web. Nadie necesita código.</small></span></label>
+      <div id="visPub" ${pub ? '' : 'hidden'}>
+        <p class="nota aviso-suave" style="margin:10px 0">Cualquier persona podrá ver el nombre del torneo, los equipos, <b>los nombres de los jugadores</b>, los resultados y las noticias.</p>
+        <label class="campo">Municipio<input id="visMun" maxlength="60" value="${esc(mun)}" placeholder="Ej.: Quimbaya, Quindío"></label>
+        <label class="chk"><input type="checkbox" id="visPer" ${c.publico ? 'checked' : ''}><span><b>Tengo permiso para hacerlo público</b><small>Si juegan menores de edad, de sus padres o acudientes.</small></span></label>
+        <label class="chk"><input type="checkbox" id="visFot" ${c.publico && c.fotosMonitor !== false ? 'checked' : ''}><span><b>Mostrar también las fotos de los jugadores</b><small>Déjalo apagado si no tienes autorización para las fotos.</small></span></label>
+      </div>
+      <p class="nota" id="visMsg" role="status" style="color:var(--rojo)"></p>
+      <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button><button class="btn naranja" data-si>${primera ? 'Publicar' : 'Guardar'}</button></div>`, (pn) => {
+      $$('[name=vis]', pn).forEach(r => { r.onchange = () => { pub = $('[name=vis]:checked', pn).value === '1'; $('#visPub', pn).hidden = !pub; $('#visMsg', pn).textContent = ''; }; });
+      pn.querySelector('[data-no]').onclick = cerrarHoja;
+      pn.querySelector('[data-si]').onclick = async () => {
+        const m = $('#visMun', pn).value.trim().replace(/\s+/g, ' ').slice(0, 60), msg = $('#visMsg', pn);
+        if (pub && m.length < 3) { msg.textContent = 'Escribe el municipio: sirve para buscar el torneo.'; $('#visMun', pn).focus(); return; }
+        if (pub && !$('#visPer', pn).checked) { msg.textContent = 'Marca que tienes permiso, o déjalo solo con código.'; return; }
+        if (pub) { c.municipio = m; c.fotosMonitor = $('#visFot', pn).checked; }
+        c.publico = pub;
+        guardar(true); cerrarHoja(); render();
+        if (primera) await activarMonitor(t);
+        else toast(pub ? 'Listo: en unos segundos sale en la lista de torneos.' : 'Listo: ahora solo se ve con el código.', 4000);
+      };
+    });
   }
 
   function enlaceMonitor(t) { return MONITOR_URL + '#' + t.monitor.codigo.replace('-', ''); }
@@ -3889,14 +3920,15 @@
       </div>
       <div class="tarjeta" data-sec="publicar"><h2>Monitor en vivo</h2>
         ${t.monitor && t.monitor.activo ? `
-        <p class="nota" style="margin:0 0 8px">Cualquiera con el código ve los partidos en vivo, el calendario, las tablas y los equipos, en la página web o en la app Pitazo Monitor. Solo este celular puede cambiar los datos.</p>
+        <p class="nota" style="margin:0 0 8px">${c.publico ? 'Cualquier persona' : 'Cualquiera con el código'} ve los partidos en vivo, el calendario, las tablas y los equipos, en la página web o en la app Pitazo Monitor. Solo el organizador y sus administradores pueden cambiar los datos.</p>
+        <div class="fila-admin" id="visib"><div class="fa-txt"><b>${c.publico ? 'Público' : 'Solo con código'}</b><span>${c.publico ? 'Sale en la lista · ' + esc(c.municipio || '') : 'No aparece en la lista de torneos'}</span></div>${t.monitor.admin ? '' : '<button class="btn suave" id="cVisib">Cambiar</button>'}</div>
         <div class="codigo-monitor">${esc(t.monitor.codigo)}</div>
         <p class="nota" style="text-align:center;margin:4px 0 10px;word-break:break-all">${esc(enlaceMonitor(t))}</p>
         <div class="fila-btns"><button class="btn naranja" id="monShare">${ICO.compartir} Compartir</button><button class="btn suave" id="monYa">Publicar ahora</button></div>
         <p class="nota" id="pubEstado"></p>
-        <label class="chk"><input type="checkbox" id="cFotos" ${c.fotosMonitor !== false ? 'checked' : ''}><span><b>Mostrar fotos de jugadores</b><small>Cualquiera con el código las ve. Para jugadores menores de edad, ten la autorización de sus acudientes; si no la tienes, desactívalo.</small></span></label>
+        <label class="chk"><input type="checkbox" id="cFotos" ${c.fotosMonitor !== false ? 'checked' : ''}><span><b>Mostrar fotos de jugadores</b><small>${c.publico ? 'Cualquier persona' : 'Cualquiera con el código'} las ve. Para jugadores menores de edad, ten la autorización de sus acudientes; si no la tienes, desactívalo.</small></span></label>
         ${t.monitor.admin ? '' : '<button class="btn claro ancho" id="monOff" style="margin-top:8px">Dejar de publicar</button>'}` : `
-        <p class="nota" style="margin:0 0 10px">Publica el torneo para que jugadores, profesores y familias lo sigan desde su celular con un código: partidos jugada a jugada, calendario, tablas y equipos. Necesita internet en este celular mientras registras los partidos.</p>
+        <p class="nota" style="margin:0 0 10px">Publica el torneo para que jugadores, profesores y familias lo sigan desde su celular: partidos jugada a jugada, calendario, tablas y equipos. Necesita internet en este celular mientras registras los partidos.</p>
         <button class="btn naranja ancho" id="monOn">Publicar este torneo</button>`}
       </div>
       <div class="tarjeta" data-sec="publicar"><h2>Transmisión en vivo</h2>
@@ -4004,7 +4036,8 @@
     $('#expXls').onclick = exportarExcel;
     $('#verHist').onclick = () => abrir({ tipo: 'historial' });
     pintarEstadoPub();
-    if ($('#monOn')) $('#monOn').onclick = async () => { $('#monOn').disabled = true; $('#monOn').textContent = 'Publicando…'; await activarMonitor(t); };
+    if ($('#monOn')) $('#monOn').onclick = () => hojaVisibilidad(true);
+    if ($('#cVisib')) $('#cVisib').onclick = () => hojaVisibilidad(false);
     if ($('#monShare')) $('#monShare').onclick = () => compartirMonitor(t);
     if ($('#monYa')) $('#monYa').onclick = () => { $('#pubEstado').textContent = 'Enviando…'; publicarAhora(); };
     if ($('#monOff')) $('#monOff').onclick = async () => {

@@ -6,7 +6,7 @@
   const T = window.Torneo, ES = window.Escudos, Nube = window.Nube, V = window.Vistas, DP = window.Deportes, TJ = window.Tarjeta, Envivo = window.Envivo, QR = window.qrcode;
   const Cap = window.Capacitor;
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
-  const VERSION = '3.3.0';
+  const VERSION = '3.4.0';
   const AppP = nativo && Cap.Plugins ? Cap.Plugins.App : null;
   const Share = nativo && Cap.Plugins ? Cap.Plugins.Share : null;
   const FS = nativo && Cap.Plugins ? Cap.Plugins.Filesystem : null;
@@ -26,6 +26,8 @@
     vivo: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>',
     noticia: '<svg viewBox="0 0 24 24"><path d="M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4"/></svg>',
     campana: '<svg viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg>',
+    mas: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+    listo: '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>',
     abrir: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>'
   };
   const FASE = V.FASE, RANGO = V.RANGO;
@@ -213,7 +215,7 @@
         if (!aplicar(r)) { piezas = {}; aplicar(await pedir(0, true)); } // faltaba una pieza
         error = ''; ultimoOk = Date.now();
         if (needEscudos()) aplicar(await pedir(0, true)); // cambiaron las fotos de escudo
-        if (primera) recordar(codigo, t.nombre);
+        if (primera && (!deLista || siguiendo(codigo))) recordar(codigo, t.nombre);
         contarVista();
         if (partidoAviso && partidoAviso.c === codigo) {
           const a = partidoAviso; partidoAviso = null;
@@ -276,18 +278,19 @@
   function recordar(c, nombre) {
     const l = leerLS('pitazo_monitor_codigos', []).filter(x => x.c !== c);
     l.unshift({ c: c, n: String(nombre || '').slice(0, 60) });
-    escribirLS('pitazo_monitor_codigos', l.slice(0, 8));
-    escribirLS('pitazo_monitor_ultimo', c);
+    escribirLS('pitazo_monitor_codigos', l.slice(0, 20));
   }
+  const siguiendo = (c) => leerLS('pitazo_monitor_codigos', []).some(x => x.c === c);
   function olvidar(c) {
-    if (window.Avisos.disponible && window.Avisos.activo(c)) window.Avisos.desactivar(c).catch(() => { /* sin conexión */ });
+    window.Avisos.soltar(c);
     escribirLS('pitazo_monitor_codigos', leerLS('pitazo_monitor_codigos', []).filter(x => x.c !== c));
-    if (leerLS('pitazo_monitor_ultimo', null) === c) escribirLS('pitazo_monitor_ultimo', null);
   }
 
-  function seguir(c) {
+  let deLista = false; // se abrió desde la lista pública: no se guarda hasta tocar «Seguir»
+  function seguir(c, lista) {
     const n = Nube.normalizarCodigo(c);
     if (!n) { toast('El código tiene 6 letras o números, por ejemplo QMB-482.'); return; }
+    deLista = !!lista;
     codigo = n; t = null; version = 0; escudos = {}; firmaLocal = null; error = ''; fotos = {};
     nav.tab = 'inicio'; nav.pila = [];
     try { history.replaceState(null, '', '#' + n.replace('-', '')); } catch (e) { /* sin historial */ }
@@ -301,19 +304,25 @@
   function atras() {
     if (nav.pila.length) { nav.pila.pop(); render(); return true; }
     if (t && nav.tab !== 'inicio') { ir('inicio'); return true; }
+    if (codigo) { salir(); return true; }
     return false;
+  }
+  function salir() {
+    codigo = null; t = null; clearTimeout(tPoll); nav.tab = 'inicio'; nav.pila = [];
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* nada */ }
+    render(); $view.scrollTop = 0;
   }
   $back.onclick = atras;
   $$('#tabs button').forEach(b => { b.onclick = () => ir(b.dataset.tab); });
 
   function cabecera(titulo, sub) {
     $title.textContent = titulo; $sub.textContent = sub || '';
-    $back.hidden = nav.pila.length === 0;
+    $back.hidden = nav.pila.length === 0 && !t;
     const claro = document.documentElement.getAttribute('data-tema') === 'claro';
     const bTema = `<button class="icono" id="tema" aria-label="${claro ? 'Usar tema oscuro' : 'Usar tema claro'}">${claro ? ICO_LUNA : ICO_SOL}</button>`;
-    $acc.innerHTML = bTema + (t ? `<button class="icono" id="shr" aria-label="Compartir">${ICO.compartir}</button><button class="icono" id="cambiar" aria-label="Cambiar de torneo">${ICO.cambiar}</button>` : '');
+    $acc.innerHTML = bTema + (t ? `<button class="icono" id="shr" aria-label="Compartir">${ICO.compartir}</button><button class="icono" id="cambiar" aria-label="Ver otros torneos">${ICO.cambiar}</button>` : '');
     $('#tema').onclick = () => { window.Tema.fijar(claro ? 'oscuro' : 'claro'); render(); };
-    if ($('#cambiar')) $('#cambiar').onclick = () => { codigo = null; t = null; clearTimeout(tPoll); escribirLS('pitazo_monitor_ultimo', null); try { history.replaceState(null, '', '#'); } catch (e) { /* nada */ } render(); };
+    if ($('#cambiar')) $('#cambiar').onclick = salir;
     if ($('#shr')) $('#shr').onclick = compartir;
   }
 
@@ -380,18 +389,84 @@
   // ---------- Código ----------
   const ICO_SOL = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
   const ICO_LUNA = '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>';
-  function vistaCodigo() {
+  // Lista de torneos públicos. Se guarda la última para mostrarla de una vez y se refresca cada minuto.
+  const dir = { lista: null, error: '', q: '', dep: '', mun: '', hora: 0, pidiendo: false };
+  const plano = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  function limpiarDir(l) {
+    const n = (v) => Math.max(0, Math.round(Number(v)) || 0);
+    return (Array.isArray(l) ? l : []).filter(x => x && Nube.normalizarCodigo(x.codigo) && x.nombre).slice(0, 300).map(x => ({ codigo: Nube.normalizarCodigo(x.codigo), nombre: String(x.nombre).slice(0, 80),
+      deporte: DP.DEPORTES[x.deporte] ? x.deporte : 'futsal', municipio: String(x.municipio || '').slice(0, 60), equipos: n(x.equipos), partidos: n(x.partidos), jugados: n(x.jugados), vivos: n(x.vivos),
+      proximo: /^\d{4}-\d{2}-\d{2}/.test(x.proximo || '') ? x.proximo : '' }));
+  }
+  async function cargarDir(forzar) {
+    if (dir.pidiendo || (!forzar && dir.lista && Date.now() - dir.hora < 60000)) return;
+    dir.pidiendo = true;
+    try {
+      dir.lista = limpiarDir((await Nube.torneosPublicos()).torneos); dir.error = ''; dir.hora = Date.now();
+      escribirLS('pitazo_monitor_dir', dir.lista);
+    } catch (e) { dir.error = e.message; }
+    dir.pidiendo = false;
+    if (!codigo && !nav.pila.length) pintarDir();
+  }
+  setInterval(() => { if (!codigo && !nav.pila.length && !document.hidden) cargarDir(false); }, 30000);
+
+  function filaTorneo(x) {
+    const sig = siguiendo(x.codigo), hoy = new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
+    const est = x.vivos ? `<span class="tp-vivo"><i class="punto-vivo"></i>${x.vivos === 1 ? 'Partido en vivo' : x.vivos + ' partidos en vivo'}</span>`
+      : x.partidos && x.jugados === x.partidos ? 'Terminado' : x.proximo && x.proximo.slice(0, 10) >= hoy ? 'Próximo: ' + esc(fechaTxt(x.proximo)) : x.partidos ? x.jugados + ' de ' + x.partidos + ' partidos' : 'Por empezar';
+    return `<div class="tarjeta tp"><button class="tp-abrir" data-pub="${esc(x.codigo)}">${DP.icono(x.deporte, 34)}<span class="tp-txt"><b>${esc(x.nombre)}</b>
+      <small>${esc([DP.deporte(x.deporte).corto, x.municipio].filter(Boolean).join(' · '))}</small><small>${est}</small></span></button>
+      <button class="btn ${sig ? 'claro' : 'naranja'} tp-seg" data-seg="${esc(x.codigo)}" aria-pressed="${sig}">${sig ? ICO.listo + ' Siguiendo' : ICO.mas + ' Seguir'}</button></div>`;
+  }
+  function pintarDir() {
+    const c = $('#dir'); if (!c) return;
+    if (!dir.lista) { c.innerHTML = dir.error ? `<p class="nota">No se pudo cargar la lista: ${esc(dir.error)}</p><button class="btn suave ancho" id="dirRe">Reintentar</button>` : '<p class="nota">Cargando torneos…</p>'; if ($('#dirRe')) $('#dirRe').onclick = () => { dir.error = ''; pintarDir(); cargarDir(true); }; return; }
+    const todos = dir.lista, deps = DP.ORDEN.filter(d => todos.some(x => x.deporte === d));
+    const muns = new Map(); for (const x of todos) if (x.municipio && !muns.has(plano(x.municipio))) muns.set(plano(x.municipio), x.municipio);
+    if (dir.dep && deps.indexOf(dir.dep) < 0) dir.dep = '';
+    if (dir.mun && !muns.has(dir.mun)) dir.mun = '';
+    const q = plano(dir.q);
+    const l = todos.filter(x => (!dir.dep || x.deporte === dir.dep) && (!dir.mun || plano(x.municipio) === dir.mun) && (!q || plano(x.nombre + ' ' + x.municipio + ' ' + DP.deporte(x.deporte).nombre).indexOf(q) >= 0));
+    if ($('#dirBus')) $('#dirBus').hidden = todos.length < 5 && !dir.q;
+    $('#dirFil').innerHTML = (deps.length > 1 ? `<div class="subtabs"><button class="chip ${dir.dep ? '' : 'on'}" data-dep="">Todos</button>${deps.map(d => `<button class="chip ${dir.dep === d ? 'on' : ''}" data-dep="${d}">${esc(DP.deporte(d).corto)}</button>`).join('')}</div>` : '') +
+      (muns.size > 1 ? `<label class="campo">Municipio<select id="dirMun"><option value="">Todos</option>${[...muns].sort((a, b) => a[1].localeCompare(b[1], 'es')).map(([k, n]) => `<option value="${esc(k)}" ${dir.mun === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>` : '');
+    c.innerHTML = l.length ? l.map(filaTorneo).join('') : `<div class="vacio-msg">${todos.length ? '<strong>Nada con ese filtro</strong>Prueba con otro nombre, deporte o municipio.' : '<strong>Todavía no hay torneos públicos</strong>Si te dieron un código, escríbelo abajo.'}</div>`;
+    if (dir.error) c.insertAdjacentHTML('beforeend', '<p class="nota">Sin conexión: esta es la última lista que llegó.</p>');
+    $$('[data-dep]').forEach(b => { b.onclick = () => { dir.dep = b.dataset.dep; pintarDir(); }; });
+    if ($('#dirMun')) $('#dirMun').onchange = (e) => { dir.mun = e.target.value; pintarDir(); };
+    $$('[data-pub]').forEach(b => { b.onclick = () => seguir(b.dataset.pub, true); });
+    $$('[data-seg]').forEach(b => { b.onclick = () => { const x = todos.find(y => y.codigo === b.dataset.seg); alternarSeguir(x.codigo, x.nombre); pintarSeguidos(); pintarDir(); }; });
+  }
+  function alternarSeguir(c, nombre) {
+    if (siguiendo(c)) {
+      olvidar(c);
+      toast((dir.lista || []).some(x => x.codigo === c) ? 'Dejaste de seguir «' + nombre + '».' : 'Dejaste de seguir «' + nombre + '». Para volver a verlo necesitas el código ' + c + '.');
+    } else { recordar(c, nombre); toast(window.Avisos.disponible ? 'Sigues «' + nombre + '». Ábrelo para activar los avisos de los partidos.' : 'Sigues «' + nombre + '». Lo encuentras arriba, en Torneos que sigues.'); }
+  }
+  function pintarSeguidos() {
+    const c = $('#seguidos'); if (!c) return;
     const l = leerLS('pitazo_monitor_codigos', []);
+    const vivo = (cod) => ((dir.lista || []).find(x => x.codigo === cod) || {}).vivos;
+    c.innerHTML = l.length ? `<div class="seccion">Torneos que sigues</div><div class="lista-eq">${l.map(x => `<button class="eq-fila" data-cod="${esc(x.c)}"><div class="nom"><b>${esc(x.n || x.c)}</b><span>${vivo(x.c) ? '<i class="punto-vivo"></i>En vivo · ' : ''}${esc(x.c)}</span></div>${ICO.chev}</button>`).join('')}</div>` : '';
+    $$('[data-cod]').forEach(b => { b.onclick = () => seguir(b.dataset.cod); });
+  }
+
+  function vistaCodigo() {
+    if (!dir.lista) { const g = leerLS('pitazo_monitor_dir', null); if (g) dir.lista = limpiarDir(g).map(x => Object.assign(x, { vivos: 0 })); }
     $view.innerHTML = `
-      <div class="portada"><h2>Sigue el torneo en vivo</h2><p>Escribe el código que te compartió el organizador. Verás los partidos jugada a jugada, el calendario, las tablas y los equipos.</p></div>
-      <div class="tarjeta"><h2>Código del torneo</h2>
+      <div class="portada"><h2>Torneos en vivo</h2><p>Entra a un torneo para ver los partidos jugada a jugada, el calendario, las tablas y los equipos. Síguelo para tenerlo a mano.</p></div>
+      <div id="seguidos"></div>
+      <div class="seccion">Torneos públicos</div>
+      <div id="dirBus" hidden><input class="entrada" id="dirQ" type="search" autocomplete="off" placeholder="Buscar por nombre o municipio" aria-label="Buscar torneo" value="${esc(dir.q)}"></div>
+      <div id="dirFil"></div>
+      <div id="dir"></div>
+      <div class="tarjeta" style="margin-top:18px"><h2>¿Tienes un código?</h2><p class="nota" style="margin:0 0 10px">Algunos torneos solo se ven con el código que comparte el organizador.</p>
         <input class="entrada codigo-in" id="cod" maxlength="7" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="QMB-482" aria-label="Código del torneo">
         <button class="btn naranja ancho" id="ver" style="margin-top:12px">Ver torneo</button>
       </div>
       <div class="tarjeta"><b>¿Eres delegado de un equipo?</b><p class="nota" style="margin:2px 0 8px">Pega el link que te envió el organizador para ver tu equipo y pedir cambios de nómina.</p>
         <div class="fila-btns"><input class="entrada" id="lnkDlg" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Link o código del delegado" style="flex:1;min-width:0"><button class="btn suave" id="irDlg">Entrar</button></div></div>
       <button class="tarjeta acceso-not" id="verNoticias"><span class="ico-not">${ICO.noticia}</span><div><b>Noticias deportivas</b><span>Locales, regionales, nacionales y mundiales</span></div>${ICO.chev}</button>
-      ${l.length ? `<div class="seccion">Torneos que sigues</div><div class="lista-eq">${l.map(x => `<button class="eq-fila" data-cod="${esc(x.c)}"><div class="nom"><b>${esc(x.n || x.c)}</b><span>${esc(x.c)}</span></div>${ICO.chev}</button>`).join('')}</div>` : ''}
       <p class="nota" style="text-align:center;margin-top:16px"><a href="${WEB}privacidad.html" target="_blank" rel="noopener noreferrer">Política de privacidad</a></p>`;
     const inp = $('#cod');
     inp.oninput = () => {
@@ -401,7 +476,8 @@
     };
     inp.onkeydown = (e) => { if (e.key === 'Enter') seguir(inp.value); };
     $('#ver').onclick = () => seguir(inp.value);
-    $$('[data-cod]').forEach(b => { b.onclick = () => seguir(b.dataset.cod); });
+    $('#dirQ').oninput = (e) => { dir.q = e.target.value; pintarDir(); };
+    pintarSeguidos(); pintarDir(); cargarDir(false).then(() => { if (!codigo && !nav.pila.length) pintarSeguidos(); });
     $('#verNoticias').onclick = () => abrir({ tipo: 'noticias' });
     $('#irDlg').onclick = () => {
       const v = $('#lnkDlg').value.trim();
@@ -492,7 +568,7 @@
       b.disabled = true;
       try {
         if (window.Avisos.activo(c)) { await window.Avisos.desactivar(c); toast('Ya no recibirás avisos de este torneo.'); }
-        else if (await window.Avisos.activar(c) === 'ok') toast('Listo: te avisaremos en este celular.');
+        else if (await window.Avisos.activar(c) === 'ok') { if (!siguiendo(c) && t) recordar(c, t.nombre); toast('Listo: te avisaremos en este celular.'); }
         else toast('Android tiene bloqueadas las notificaciones de Pitazo Monitor. Actívalas en los ajustes del celular.');
       } catch (e) { toast('No se pudo cambiar. Revisa tu internet e intenta de nuevo.'); }
       if (codigo === c && t && !nav.pila.length && nav.tab === 'inicio') render(); else b.disabled = false;
@@ -515,6 +591,7 @@
       <div class="cifras"><div><b>${t.equipos.length}</b><span>${DP.etiquetas(t).varios}</span></div>
       <div><b>${t.partidos.filter(p => p.estado === 'finalizado').length}/${t.partidos.length}</b><span>partidos</span></div>
       <div><b>${String(goles).replace('.5', '½')}</b><span>${fam() === 'goles' ? 'goles' : fam() === 'voleibol' ? (t.deporte === 'voleibol' || t.config.marcaSets === 'juegos' ? 'sets' : 'juegos') : fam() === 'ajedrez' ? 'puntos jugados' : 'puntos'}</span></div></div></div>`;
+    h += `<button class="btn ${siguiendo(codigo) ? 'claro' : 'naranja'} ancho" id="bSeguir" aria-pressed="${siguiendo(codigo)}" style="margin-bottom:12px">${siguiendo(codigo) ? ICO.listo + ' Siguiendo este torneo' : ICO.mas + ' Seguir este torneo'}</button>`;
     h += tarjetaAvisos();
     if (prox.length) h += `<div class="seccion">Próximos partidos</div>` + prox.map(tarjetaPartido).join('');
     if (ult.length) h += `<div class="seccion">Últimos resultados</div>` + ult.map(tarjetaPartido).join('');
@@ -527,6 +604,7 @@
       if (js.length) h += `<div class="tarjeta" style="margin-top:12px;display:flex;gap:12px;align-items:center">${escudo(js[0].eq, 40)}<div style="flex:1"><div class="paso-t">${k === 'goles' ? 'Goleador' : k === 'puntos' ? 'Máximo anotador' : 'Más veces figura'}</div><b>${esc(nombreJug(js[0].id))}</b><div class="nota" style="margin:0">${esc(nombreEq(js[0].eq))}</div></div><div class="goles" style="font-size:48px;color:var(--naranja);text-shadow:none">${js[0][k]}</div></div>`;
     } else if (!t.partidos.length) h += '<div class="vacio-msg"><strong>Aún no hay calendario</strong>El organizador todavía no ha programado los partidos.</div>';
     $view.innerHTML = h;
+    $('#bSeguir').onclick = () => { alternarSeguir(codigo, t.nombre); if (siguiendo(codigo)) toast(window.Avisos.disponible ? 'Ya lo sigues. Si quieres, activa los avisos de los partidos.' : 'Ya lo sigues: queda guardado en este navegador.'); render(); };
     enlazarAvisos();
     enlazarVer();
   }
@@ -858,9 +936,9 @@
   }, toast);
 
   const desdeEnlace = Nube.normalizarCodigo((location.hash || '').slice(1));
-  const ultimo = leerLS('pitazo_monitor_ultimo', null);
-  if (desdeEnlace) seguir(desdeEnlace);
-  else if (ultimo) seguir(ultimo);
+  // Un link compartido se guarda en «Torneos que sigues»; si es público basta con abrirlo (se sigue con el botón).
+  const esPublico = (c) => (dir.lista || limpiarDir(leerLS('pitazo_monitor_dir', []))).some(x => x.codigo === c);
+  if (desdeEnlace) seguir(desdeEnlace, esPublico(desdeEnlace));
   else render();
-  window.addEventListener('hashchange', () => { const c = Nube.normalizarCodigo((location.hash || '').slice(1)); if (c && c !== codigo) seguir(c); });
+  window.addEventListener('hashchange', () => { const c = Nube.normalizarCodigo((location.hash || '').slice(1)); if (c && c !== codigo) seguir(c, esPublico(c)); });
 })();

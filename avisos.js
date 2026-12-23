@@ -7,8 +7,9 @@
   const Cap = global.Capacitor;
   const FM = Cap && Cap.isNativePlatform && Cap.isNativePlatform() && Cap.Plugins ? Cap.Plugins.FirebaseMessaging : null;
 
-  function leer() { try { const l = JSON.parse(localStorage.getItem(CLAVE) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
-  function guardar(l) { try { localStorage.setItem(CLAVE, JSON.stringify(l)); } catch (e) { /* sin espacio */ } }
+  const QUITAR = CLAVE + '_quitar'; // bajas que no alcanzaron a llegar a Firebase por falta de conexión
+  function leer(k) { try { const l = JSON.parse(localStorage.getItem(k || CLAVE) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
+  function guardar(l, k) { try { localStorage.setItem(k || CLAVE, JSON.stringify(l)); } catch (e) { /* sin espacio */ } }
   const tema = (c) => 'pitazo_' + c.replace('-', '');
   const activo = (c) => leer().indexOf(c) >= 0;
 
@@ -24,11 +25,24 @@
     await FM.getToken();
     await FM.subscribeToTopic({ topic: tema(c) });
     guardar(leer().filter(x => x !== c).concat([c]));
+    guardar(leer(QUITAR).filter(x => x !== c), QUITAR);
     return 'ok';
   }
   async function desactivar(c) {
     await FM.unsubscribeFromTopic({ topic: tema(c) });
     guardar(leer().filter(x => x !== c));
+  }
+  // Al dejar de seguir un torneo: se apaga de una vez aquí y, si no hay conexión, la baja se reintenta al abrir la app.
+  async function soltar(c) {
+    if (!FM || !activo(c)) return;
+    guardar(leer().filter(x => x !== c));
+    guardar(leer(QUITAR).filter(x => x !== c).concat([c]), QUITAR);
+    await bajas();
+  }
+  async function bajas() {
+    for (const c of leer(QUITAR)) {
+      try { await FM.unsubscribeFromTopic({ topic: tema(c) }); if (!activo(c)) guardar(leer(QUITAR).filter(x => x !== c), QUITAR); } catch (e) { /* se reintenta la próxima vez */ }
+    }
   }
   // Al abrir la app renueva las suscripciones, por si Firebase cambió la dirección del celular.
   async function iniciar(alTocar, alLlegar) {
@@ -38,10 +52,11 @@
       if (/^[A-Z2-9]{3}-[A-Z2-9]{3}$/.test(d.codigo || '')) alTocar(d.codigo, String(d.partido || ''));
     });
     FM.addListener('notificationReceived', (e) => { const n = (e && e.notification) || {}; if (n.title) alLlegar(n.title + (n.body ? ': ' + n.body : '')); });
+    await bajas();
     const l = leer();
     if (!l.length) return;
     try { await canal(); await FM.getToken(); for (const c of l) await FM.subscribeToTopic({ topic: tema(c) }); } catch (e) { /* se reintenta la próxima vez */ }
   }
 
-  global.Avisos = { disponible: !!FM, activo, activar, desactivar, iniciar };
+  global.Avisos = { disponible: !!FM, activo, activar, desactivar, soltar, iniciar };
 })(window);

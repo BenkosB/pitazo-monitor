@@ -99,6 +99,9 @@
     fijarOrg: (id) => { orgId = id || null; },
     orgGuardar: (id, token, datos) => rpc('pitazo_org_guardar', { p_id: id || null, p_token: token, p_datos: datos }, 30000),
     ping: (dispositivo, tipo, version, plataforma, codigo) => rpc('pitazo_ping', { p_dispositivo: dispositivo, p_tipo: tipo, p_version: version || null, p_plataforma: plataforma || null, p_org: orgId, p_codigo: codigo || null }, 15000),
+    panelOcultar: (clave, codigo, oculto) => rpc('pitazo_panel_ocultar', { p_clave: clave, p_codigo: codigo, p_oculto: !!oculto }, 20000),
+    // Torneos que sus organizadores hicieron públicos.
+    torneosPublicos: () => rpc('pitazo_torneos_publicos', {}, 20000),
     panel: (clave) => rpc('pitazo_panel', { p_clave: clave }, 30000),
     // Noticias deportivas de medios (local, regional, nacional o mundial).
     noticias: (ambito, limite) => rpc('pitazo_noticias', { p_ambito: ambito || null, p_limite: limite || 30 }, 20000),

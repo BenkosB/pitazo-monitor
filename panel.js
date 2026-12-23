@@ -1,4 +1,4 @@
-/* Pitazo — panel de control privado del creador de la app (solo lectura).
+/* Pitazo — panel de control privado del creador de la app (solo lectura, salvo ocultar un torneo de la lista pública).
    La clave maestra se valida en el servidor; aquí solo se guarda si el usuario lo pide. */
 (function () {
   'use strict';
@@ -89,11 +89,17 @@
           <span class="etq">${o.propios} torneo${o.propios === 1 ? '' : 's'} propio${o.propios === 1 ? '' : 's'}</span><span class="etq">ayuda en ${o.ayuda}</span><span class="etq">${esc(o.plataforma || '')} ${esc(o.version || '')}</span>${o.acepto ? '' : '<span class="etq">sin autorización</span>'}<br>
           Registrado ${esc(fecha(o.creado))} · visto ${esc(hace(o.visto))}</div></div>`).join('')}</div>` : '<p class="nota">Todavía nadie se ha registrado. Los organizadores aparecen cuando actualizan a Pitazo 2.5.0.</p>'}</div>
       <div class="tarjeta"><h2>Torneos (${tors.length})</h2><div class="scroll-x"><table class="tabla-p"><thead><tr><th>Torneo</th><th>Deporte</th><th>Equipos</th><th>Partidos</th><th>Organizador</th><th>Administradores</th><th>Monitores 7 d</th><th>Último cambio</th></tr></thead><tbody>
-        ${tors.map(t => `<tr><td><b>${esc(t.nombre)}</b><br><span class="nota">${esc(t.codigo)} · v${t.version}</span></td><td>${esc(nombreDep(t.deporte))}<br><span class="nota">${esc(t.formato || '')}</span></td><td>${t.equipos}</td>
+        ${tors.map(t => `<tr><td><b>${esc(t.nombre)}</b><br><span class="nota">${esc(t.codigo)} · v${t.version}</span>${t.publico ? `<br><span class="etq">${t.oculto ? 'Oculto por ti' : 'En la lista pública'}</span><button class="btn claro" data-oc="${esc(t.codigo)}" data-v="${t.oculto ? '' : '1'}" style="min-height:44px;margin-top:4px">${t.oculto ? 'Mostrar' : 'Ocultar'}</button>` : ''}</td><td>${esc(nombreDep(t.deporte))}<br><span class="nota">${esc(t.formato || '')}</span></td><td>${t.equipos}</td>
           <td>${t.jugados}/${t.partidos}${t.envivo ? `<br><span class="vivo">● ${t.envivo} en vivo</span>` : ''}</td><td>${esc(t.dueno || 'Sin identificar')}</td>
           <td>${(t.admins || []).map(a => `<span class="etq">${esc(a)}</span>`).join('') || '—'}</td><td>${t.monitores_7d}</td><td>${esc(hace(t.actualizado))}${t.ultimo ? '<br><span class="nota">por ' + esc(t.ultimo) + '</span>' : ''}</td></tr>`).join('')}
       </tbody></table></div></div>
       <div class="tarjeta"><h2>Versiones en uso (30 días)</h2>${(d.versiones || []).map(v => `<span class="etq">${esc(v.tipo)} ${esc(v.version || '?')}: ${v.n}</span>`).join('') || '<p class="nota">Sin datos todavía.</p>'}</div>`;
+    document.querySelectorAll('[data-oc]').forEach(x => {
+      x.onclick = async () => {
+        x.disabled = true;
+        try { await Nube.panelOcultar(clave, x.dataset.oc, !!x.dataset.v); toast(x.dataset.v ? 'Ya no sale en la lista. Con el código se sigue viendo.' : 'Vuelve a salir en la lista.'); cargar(false); } catch (e) { toast('No se pudo cambiar: ' + e.message); x.disabled = false; }
+      };
+    });
     const b = $('#buscar');
     b.oninput = () => { filtro = b.value; const pos = b.selectionStart; pintar(); const nb = $('#buscar'); nb.focus(); nb.setSelectionRange(pos, pos); };
   }

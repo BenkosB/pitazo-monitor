@@ -55,3 +55,15 @@ tr.fila-jug:active td { background: var(--velo); }
 [data-tema=claro] .barra-estado { background: #dff5e9; color: #0a5230; }
 [data-tema=claro] .barra-estado.quieto { background: #e6eaf1; color: var(--tinta-2); }
 [data-tema=claro] .barra-estado.mal { background: #fde3e6; color: #8d1323; }
+
+/* Lista de torneos públicos */
+.tp { display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
+.tp-abrir { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; text-align: left; background: none; border: 0; padding: 4px 0; color: inherit; font: inherit; cursor: pointer; min-height: 56px; }
+.tp-abrir > svg { flex: none; }
+.tp-txt { min-width: 0; display: flex; flex-direction: column; }
+.tp-txt b { color: var(--tit); line-height: 1.2; overflow-wrap: anywhere; }
+.tp-txt small { color: var(--tinta-2); font-size: 13px; }
+.tp-vivo { color: var(--rojo); font-weight: 700; }
+.tp-seg { flex: none; min-height: 44px; padding: 8px 12px; font-size: 14px; display: inline-flex; align-items: center; gap: 4px; }
+.tp-seg svg, #bSeguir svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.4; }
+#dirBus { margin-bottom: 10px; }
