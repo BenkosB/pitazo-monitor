@@ -126,7 +126,7 @@
 
   // ---------- Monitor en vivo (publicación en el servidor) ----------
   const MONITOR_URL = 'https://benkosb.github.io/pitazo-monitor/';
-  const VERSION = '3.4.0';
+  const VERSION = '3.5.0';
   const Nube = window.Nube;
   let tPub = null, pubEnCurso = false, pubPendiente = false;
   const estadoPub = { ok: null, txt: '', hora: 0 };
@@ -1050,8 +1050,8 @@
       <label class="campo">Mensaje para el árbitro <span class="nota">(obligatorio si lo devuelves)</span><input id="infMot" maxlength="300" placeholder="Ej.: falta el minuto de la expulsión"></label>
       <div class="fila-btns"><button class="btn claro" data-dev>Devolver</button><button class="btn verde" data-apr ${chocan ? 'disabled' : ''}>Aprobar</button></div>`, (pn) => {
       const fin = $('#infFin', pn), msg = $('#infMsg', pn), apr = pn.querySelector('[data-apr]');
-      const contar = () => { const n = fin.value.trim().length; const mal = n > Nov.MAX; msg.textContent = mal ? 'Te pasaste por ' + (n - Nov.MAX) + ' letras: en la planilla caben ' + Nov.MAX + '.' : 'Si cambias el texto, el árbitro verá cómo quedó.'; msg.style.color = mal ? 'var(--rojo)' : ''; apr.disabled = mal || !modo; };
-      fin.oninput = contar;
+      const contar = () => { const n = fin.value.trim().length; const mal = n > Nov.MAX; msg.textContent = mal ? 'Te pasaste por ' + (n - Nov.MAX) + ' letras: el máximo es ' + Nov.MAX + '.' : (Nov.necesitaHoja(fin.value) ? 'Es largo: el informe completo saldrá en una hoja adicional. ' : '') + 'Si cambias el texto, el árbitro verá cómo quedó.'; msg.style.color = mal ? 'var(--rojo)' : ''; apr.disabled = mal || !modo; };
+      fin.oninput = contar; if (!chocan) contar();
       $$('[data-mo]', pn).forEach(b => { b.onclick = () => {
         modo = b.dataset.mo; $$('[data-mo]', pn).forEach(x => x.classList.toggle('on', x === b));
         fin.disabled = false; fin.value = modo === 'mio' ? mio : modo === 'ambos' ? Nov.unir(mio, suyo) : suyo; contar();
@@ -1081,12 +1081,15 @@
       ${camposOficiales(p, 'po')}
       ${porRevisar.length ? `<div class="aviso-suave"><b>El árbitro mandó novedades y no las has revisado.</b> No saldrán en la planilla hasta que las apruebes.<button class="btn naranja ancho" data-rev style="margin-top:8px">Revisar novedades</button></div>` : ''}
       ${otroTxt ? `<div class="aviso-suave"><b>Otro administrador escribió:</b><p style="margin:4px 0 8px;white-space:pre-wrap">${esc(otroTxt.texto || '(nada)')}</p><div class="fila-btns"><button class="btn claro" data-otro>Usar ese</button><button class="btn claro" data-ambos>Usar los dos</button></div><p class="nota" style="margin:8px 0 0">Si no eliges, queda el tuyo.</p></div>` : ''}
-      <label class="campo">Novedades y observaciones de los árbitros <span class="nota">(opcional)</span><textarea id="poNov" rows="4" maxlength="600" placeholder="Incidentes, protestas, lesiones, informe arbitral… Si lo dejas vacío, la planilla trae los renglones para escribir a mano.">${esc(Nov.texto(t, p.id))}</textarea></label>
+      <label class="campo">Novedades y observaciones de los árbitros <span class="nota">(opcional)</span><textarea id="poNov" rows="5" maxlength="${Nov.MAX}" placeholder="Incidentes, protestas, lesiones, informe arbitral… Si lo dejas vacío, la planilla trae los renglones para escribir a mano.">${esc(Nov.texto(t, p.id))}</textarea></label>
+      <p class="nota" id="poHoja" role="status" style="margin:-4px 0 10px"></p>
       <p class="nota" style="margin:-4px 0 10px">${LINK ? estadoLinkNov(p) : 'Privado: solo lo ven los administradores del torneo y quien reciba la planilla.'}</p>
       ${LINK ? '<button class="btn suave ancho" data-envnov style="margin-bottom:10px">Enviar novedades al organizador</button>' : ''}
       <div class="fila-btns"><button class="btn claro" data-no>Cerrar</button><button class="btn naranja" data-si>${ICO.compartir} ${porRevisar.length ? 'Generar sin revisar' : 'Generar PDF'}</button></div>`, (pn) => {
       const leerNov = () => { if (Nov.fijar(t, p.id, $('#poNov', pn).value) && !LINK) enviarNovedades(t); };
-      const poner = (x) => { if (x.length > Nov.MAX) toast('Los dos textos juntos pasan de ' + Nov.MAX + ' letras: recorta el que quieras.', 5000); $('#poNov', pn).value = x; };
+      const avisarHoja = () => { $('#poHoja', pn).innerHTML = Nov.necesitaHoja($('#poNov', pn).value) ? '<b>Es largo: el PDF saldrá con una hoja adicional para el informe completo.</b>' : ''; };
+      $('#poNov', pn).oninput = avisarHoja; avisarHoja();
+      const poner = (x) => { if (x.length > Nov.MAX) toast('Los dos textos juntos pasan de ' + Nov.MAX + ' letras: recorta el que quieras.', 5000); $('#poNov', pn).value = x; avisarHoja(); };
       if (otroTxt) {
         const mio = Nov.texto(t, p.id);
         pn.querySelector('[data-otro]').onclick = () => poner(otroTxt.texto);
@@ -1106,7 +1109,7 @@
         try {
           const g = T.ganador(p, t);
           const r = await Medios.planilla({ t, p, novedades: LINK ? (Nov.deEste(t, p.id).filter(i => i.estado === 'aprobado').pop() || {}).final : Nov.texto(t, p.id), nombreEq, equipo, banner: t.medios && t.medios.banner, ganador: g ? nombreEq(g) : (p.estado === 'finalizado' ? 'Empate' : '') });
-          const pdf = Medios.pdfDeCanvas(r.canvas, r.ancho, r.alto);
+          const pdf = Medios.pdfDeCanvas(r.paginas, r.ancho, r.alto);
           const nombre = ('planilla-' + nombreEq(p.local) + '-vs-' + nombreEq(p.visita)).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').slice(0, 60) + '.pdf';
           await compartirArchivo(pdf, nombre, 'application/pdf', 'Planilla ' + nombreEq(p.local) + ' vs ' + nombreEq(p.visita));
         } catch (e) { toast('No se pudo generar la planilla: ' + e.message, 6000); }

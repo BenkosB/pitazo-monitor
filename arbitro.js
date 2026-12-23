@@ -10,7 +10,7 @@
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const plug = (n) => (nativo && Cap.Plugins ? Cap.Plugins[n] : null);
   const AppP = plug('App'), Share = plug('Share'), Haptics = plug('Haptics'), Despierto = plug('KeepAwake');
-  const VERSION = '1.4.0';
+  const VERSION = '1.5.0';
   const CLAVE = 'pitazo_arbitro_v1';
   const CADA = 15000; // consulta de lo oficial mientras hay un partido abierto
 
@@ -174,7 +174,7 @@
 
   // ---------- Novedades y observaciones ----------
   // Se escriben aquí, se comparan con lo oficial y se envían; el coordinador las aprueba o las devuelve.
-  const MAX_NOV = 600;
+  const MAX_NOV = window.Novedades.MAX;
   const informeDe = (l, pid) => ((l && l.informes) || []).find(i => i.partido === pid) || null;
   function borrador() { const lb = libreta(); if (!lb.nov) lb.nov = { texto: '', nombre: '', cola: null };
     const i = informeDe(L(), estado.pid);
@@ -216,13 +216,13 @@
     abrirHoja(`<h3>Novedades y observaciones</h3>
       <p class="nota">${alTerminar ? '<b>El partido terminó.</b> ' : ''}Incidentes, protestas, lesiones o informe arbitral. El coordinador las aprueba y salen en la planilla.</p>
       ${e.k === 'mal' ? `<p class="nota" style="color:var(--rojo)"><b>${esc(e.et)}</b></p>` : ''}
-      <label class="campo">Novedades<textarea id="nvTxt" rows="6" maxlength="${MAX_NOV}" placeholder="Ej.: al minuto 15 del segundo tiempo se suspendió el partido 5 minutos por falta de luz.">${esc(n.texto)}</textarea></label>
+      <label class="campo">Novedades<textarea id="nvTxt" rows="9" maxlength="${MAX_NOV}" placeholder="Ej.: al minuto 15 del segundo tiempo se suspendió el partido 5 minutos por falta de luz.">${esc(n.texto)}</textarea></label>
       <p class="nota" id="nvMsg" role="status"></p>
       <label class="campo">Tu nombre<input id="nvNom" maxlength="60" autocomplete="name" value="${esc(nombre)}"></label>
       <div class="fila"><button class="btn" data-no>Guardar y cerrar</button><button class="btn oro" data-env>Enviar</button></div>
       <button class="btn-link" data-sin style="width:100%;margin-top:6px">No hubo novedades</button>`, (pn) => {
       const tx = $('#nvTxt', pn), nm = $('#nvNom', pn), msg = $('#nvMsg', pn);
-      const contar = () => { msg.textContent = tx.value.length > MAX_NOV - 100 ? 'Quedan ' + (MAX_NOV - tx.value.length) + ' letras.' : 'Se guarda mientras escribes.'; msg.style.color = ''; };
+      const contar = () => { msg.textContent = tx.value.length > MAX_NOV - 300 ? 'Quedan ' + (MAX_NOV - tx.value.length) + ' letras.' : 'Se guarda mientras escribes.' + (window.Novedades.necesitaHoja(tx.value) ? ' Es largo: saldrá completo en una hoja adicional de la planilla.' : ''); msg.style.color = ''; };
       const leer = () => { n.texto = tx.value.slice(0, MAX_NOV); n.nombre = nm.value.trim(); guardar(); };
       tx.oninput = () => { leer(); contar(); }; nm.oninput = leer; contar();
       $('[data-no]', pn).onclick = () => { leer(); cerrarHoja(); render(); };

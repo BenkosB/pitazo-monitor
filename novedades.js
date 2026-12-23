@@ -3,7 +3,7 @@
 (function (global) {
   'use strict';
 
-  const MAX = 600;
+  const MAX = 6000;
   const recorta = (s) => String(s == null ? '' : s).trim().slice(0, MAX);
 
   // Las versiones anteriores guardaban el texto dentro del partido.
@@ -66,6 +66,34 @@
     return a + '\n' + b;
   }
 
-  const api = { MAX, migrar, texto, otro, fijar, recibirTexto, recibirInforme, porEnviar, deEste, pendientes, unir };
+  // Parte el texto en renglones de ese ancho. medir(s) da el ancho de s con la letra que se va a usar.
+  function renglones(s, medir, ancho) {
+    const out = [];
+    for (const parrafo of String(s || '').trim().split(/\n+/)) {
+      let cur = '';
+      for (let w of parrafo.split(/\s+/).filter(Boolean)) {
+        if (cur && medir(cur + ' ' + w) <= ancho) { cur += ' ' + w; continue; }
+        if (cur) out.push(cur);
+        while (medir(w) > ancho) { // palabra más larga que el renglón: se corta
+          let k = w.length - 1;
+          while (k > 1 && medir(w.slice(0, k)) > ancho) k--;
+          out.push(w.slice(0, k)); w = w.slice(k);
+        }
+        cur = w;
+      }
+      if (cur) out.push(cur);
+    }
+    return out;
+  }
+  // Espacio de novedades en la primera hoja de la planilla. Si el texto necesita más, sale una hoja adicional.
+  const CUADRO = { ancho: 548, filas: 6, letra: "400 8px 'Atkinson Hyperlegible', sans-serif" };
+  let lapiz = null;
+  function necesitaHoja(s) {
+    if (!lapiz) lapiz = document.createElement('canvas').getContext('2d');
+    lapiz.font = CUADRO.letra;
+    return renglones(s, (w) => lapiz.measureText(w).width, CUADRO.ancho).length > CUADRO.filas;
+  }
+
+  const api = { CUADRO, renglones, necesitaHoja, MAX, migrar, texto, otro, fijar, recibirTexto, recibirInforme, porEnviar, deEste, pendientes, unir };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else global.Novedades = api;
 })(typeof window !== 'undefined' ? window : globalThis);

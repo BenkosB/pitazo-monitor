@@ -2,7 +2,7 @@
    Todo se dibuja en un lienzo del navegador; no usa servicios externos. */
 (function (global) {
   'use strict';
-  const T = global.Torneo, ES = global.Escudos, V = global.Vistas;
+  const T = global.Torneo, ES = global.Escudos, V = global.Vistas, N = global.Novedades;
   const DISP = '"Saira Extra Condensed", "Arial Narrow", sans-serif', TXT = '"Atkinson Hyperlegible", Arial, sans-serif';
   const COLORES = { verde: ['#1f5a2a', '#3f8f3a'], azul: ['#123b7a', '#2f6fd0'], rojo: ['#7a1420', '#d0343f'], naranja: ['#8a3a06', '#f07a1a'], morado: ['#3d1e6d', '#7b46c9'], negro: ['#111111', '#4a4a4a'] };
 
@@ -429,47 +429,91 @@
     const renH = (NOV - 14) / 6;
     for (let i = 1; i < 6; i++) linea(L + 4, yN + 14 + renH * i, R - 4, yN + 14 + renH * i, 0.35);
     const nov = String(op.novedades || '').trim();
-    if (nov) {
-      x.font = `400 8px ${TXT}`;
-      const out = [];
-      for (const parrafo of nov.split(/\n+/)) {
-        let cur = '';
-        for (const w of parrafo.split(/\s+/).filter(Boolean)) {
-          const pr = cur ? cur + ' ' + w : w;
-          if (x.measureText(pr).width <= Wt - 12) cur = pr; else { if (cur) out.push(cur); cur = w; }
-        }
-        if (cur) out.push(cur);
-      }
-      out.slice(0, 6).forEach((l, i) => dato(i === 5 && out.length > 6 ? l + ' …' : l, L + 6, yN + 14 + renH * (i + 1) - 4.5, Wt - 12));
-    }
+    x.font = N.CUADRO.letra;
+    const ren = N.renglones(nov, (w) => x.measureText(w).width, N.CUADRO.ancho);
+    const largo = ren.length > N.CUADRO.filas;
+    const yRen = (i) => yN + 14 + renH * (i + 1) - 4.5;
+    ren.slice(0, largo ? N.CUADRO.filas - 1 : N.CUADRO.filas).forEach((l, i) => dato(l, L + 6, yRen(i), N.CUADRO.ancho));
+    const extras = largo ? hojasExtra(op, nov, { dia, hora, marcador: p.estado === 'pendiente' ? '' : m[p.local] + ' - ' + m[p.visita] }) : [];
+    if (largo) txt(`… EL INFORME COMPLETO ESTÁ EN ${extras.length > 1 ? 'LAS HOJAS ADICIONALES (páginas 2 a ' + (extras.length + 1) + ')' : 'LA HOJA ADICIONAL (página 2)'}`, L + 6, yRen(N.CUADRO.filas - 1), { tam: 7.4 });
+    if (largo) { x.font = `700 6.5px ${TXT}`; x.fillStyle = '#000'; x.textAlign = 'left'; x.fillText('Página 1 de ' + (extras.length + 1), L, PH - 10); }
     x.font = `400 6px ${TXT}`; x.fillStyle = '#777'; x.textAlign = 'right';
     x.fillText('Generada con Pitazo · ' + new Date().toLocaleString('es-CO'), R, PH - 10);
-    return { canvas: c, ancho: PW, alto: PH };
+    return { canvas: c, paginas: [c].concat(extras), ancho: PW, alto: PH };
   }
 
-  // PDF de una sola página con una imagen JPEG (sin librerías).
-  function pdfDeCanvas(canvas, anchoPt, altoPt) {
-    const jpg = canvas.toDataURL('image/jpeg', 0.9);
-    const bin = atob(jpg.split(',')[1]);
-    const img = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) img[i] = bin.charCodeAt(i);
+  // Hojas adicionales con el informe arbitral completo, cuando no cabe en el cuadro de la planilla.
+  function hojasExtra(op, nov, d) {
+    const t = op.t, p = op.p, of = p.oficiales || {};
+    const PW = 612, PH = 936, S = 3, L = 26, R = PW - 26, Wt = R - L, AZUL = '#0b2a8a';
+    const yT = 168, alto = 17, filas = 38, LETRA = `400 10px ${TXT}`;
+    const med = document.createElement('canvas').getContext('2d'); med.font = LETRA;
+    const ren = N.renglones(nov, (w) => med.measureText(w).width, Wt - 14);
+    const total = Math.ceil(ren.length / filas), hojas = [];
+    for (let h = 0; h < total; h++) {
+      const c = document.createElement('canvas'); c.width = PW * S; c.height = PH * S;
+      const x = c.getContext('2d'); x.scale(S, S); x.fillStyle = '#fff'; x.fillRect(0, 0, PW, PH);
+      const linea = (x1, y1, x2, y2, w) => { x.lineWidth = w || 0.6; x.strokeStyle = '#000'; x.beginPath(); x.moveTo(x1, y1); x.lineTo(x2, y2); x.stroke(); };
+      const txt = (s, X, Y, o) => {
+        o = Object.assign({ peso: 700, tam: 8, fam: TXT, color: '#000', al: 'left', max: 400 }, o);
+        x.font = `${o.peso} ${o.tam}px ${o.fam}`; x.fillStyle = o.color; x.textAlign = o.al; x.textBaseline = 'middle'; x.fillText(String(s || ''), X, Y, o.max);
+      };
+      const campo = (et, v, X, Y, hasta) => { txt(et, X + 4, Y); x.font = `700 8px ${TXT}`; const w = x.measureText(et).width + 9; txt(v, X + w, Y, { peso: 400, color: AZUL, max: hasta - X - w - 4 }); };
+      x.fillStyle = '#e9e9e9'; x.fillRect(L, 16, Wt, 50);
+      txt(t.nombre.toUpperCase(), PW / 2, 34, { al: 'center', tam: 24, fam: DISP, peso: 800, max: Wt - 20 });
+      txt('INFORME ARBITRAL · HOJA ADICIONAL' + (total > 1 ? ` ${h + 1} DE ${total}` : ''), PW / 2, 56, { al: 'center', tam: 8.5 });
+      const y = 76, rh = 17, xM = L + 330;
+      x.lineWidth = 1.2; x.strokeStyle = '#000'; x.strokeRect(L, y, Wt, rh * 4);
+      for (let i = 1; i < 4; i++) linea(L, y + rh * i, R, y + rh * i);
+      linea(xM, y, xM, y + rh * 4);
+      const Y = (i) => y + rh * (i + 0.5);
+      campo('Partido:', op.nombreEq(p.local) + ' vs ' + op.nombreEq(p.visita), L, Y(0), xM); campo(p.estado === 'finalizado' ? 'Resultado final:' : 'Marcador:', d.marcador, xM, Y(0), R);
+      campo('Fase:', V.nombreFase(p), L, Y(1), xM); campo('Fecha:', [d.dia, d.hora].filter(Boolean).join(' · '), xM, Y(1), R);
+      campo('Escenario:', p.lugar, L, Y(2), xM); campo('Categoría:', (t.config || {}).categoria, xM, Y(2), R);
+      campo('Árbitro:', of.arbitro, L, Y(3), xM); campo('Segundo árbitro:', of.arbitro2, xM, Y(3), R);
+      x.fillStyle = '#d9d9d9'; x.fillRect(L, yT - 16, Wt, 16);
+      x.lineWidth = 1.2; x.strokeStyle = '#000'; x.strokeRect(L, yT - 16, Wt, 16 + alto * filas);
+      linea(L, yT, R, yT);
+      txt('NOVEDADES Y OBSERVACIONES DE LOS ÁRBITROS' + (h ? ' (continuación)' : ''), L + 5, yT - 7.5);
+      for (let i = 1; i < filas; i++) linea(L + 5, yT + alto * i, R - 5, yT + alto * i, 0.3);
+      x.font = LETRA; x.fillStyle = AZUL; x.textAlign = 'left'; x.textBaseline = 'middle';
+      ren.slice(h * filas, (h + 1) * filas).forEach((l, i) => x.fillText(l, L + 7, yT + alto * (i + 0.5) + 1));
+      const yF = PH - 52;
+      linea(L + 10, yF, L + 230, yF); linea(R - 230, yF, R - 10, yF);
+      txt('FIRMA DEL ÁRBITRO', L + 10, yF + 9, { tam: 7.4 }); txt('FIRMA DEL COORDINADOR', R - 230, yF + 9, { tam: 7.4 });
+      txt(of.arbitro, L + 10, yF + 19, { peso: 400, color: AZUL, max: 220 }); txt(of.coord, R - 230, yF + 19, { peso: 400, color: AZUL, max: 220 });
+      txt(`Página ${h + 2} de ${total + 1}`, L, PH - 12, { tam: 6.5 });
+      txt('Generada con Pitazo · ' + new Date().toLocaleString('es-CO'), R, PH - 12, { al: 'right', tam: 6, peso: 400, color: '#777' });
+      hojas.push(c);
+    }
+    return hojas;
+  }
+
+  // PDF con una imagen JPEG por página (sin librerías).
+  function pdfDeCanvas(lienzos, anchoPt, altoPt) {
+    lienzos = [].concat(lienzos);
     const enc = new TextEncoder();
-    const partes = []; const offs = []; let largo = 0;
+    const partes = [], offs = []; let largo = 0;
     const add = (u) => { partes.push(u); largo += u.length; };
     const addS = (s) => add(enc.encode(s));
-    addS('%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n'.replace(/[\u0080-\u00ff]/g, ''));
     const obj = (n, cuerpo) => { offs[n] = largo; addS(n + ' 0 obj\n' + cuerpo + '\nendobj\n'); };
+    addS('%PDF-1.4\n');
     obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
-    obj(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
-    obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${anchoPt} ${altoPt}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`);
-    offs[4] = largo;
-    addS(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${canvas.width} /Height ${canvas.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.length} >>\nstream\n`);
-    add(img); addS('\nendstream\nendobj\n');
-    const cont = `q ${anchoPt} 0 0 ${altoPt} 0 0 cm /Im0 Do Q`;
-    obj(5, `<< /Length ${cont.length} >>\nstream\n${cont}\nendstream`);
-    const xref = largo;
-    let tabla = 'xref\n0 6\n0000000000 65535 f \n';
-    for (let i = 1; i <= 5; i++) tabla += String(offs[i]).padStart(10, '0') + ' 00000 n \n';
-    addS(tabla + `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+    obj(2, `<< /Type /Pages /Kids [${lienzos.map((_, i) => 3 + i * 3 + ' 0 R').join(' ')}] /Count ${lienzos.length} >>`);
+    lienzos.forEach((lienzo, i) => {
+      const n = 3 + i * 3, bin = atob(lienzo.toDataURL('image/jpeg', 0.9).split(',')[1]);
+      const img = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) img[k] = bin.charCodeAt(k);
+      obj(n, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${anchoPt} ${altoPt}] /Resources << /XObject << /Im0 ${n + 1} 0 R >> >> /Contents ${n + 2} 0 R >>`);
+      offs[n + 1] = largo;
+      addS(`${n + 1} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${lienzo.width} /Height ${lienzo.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.length} >>\nstream\n`);
+      add(img); addS('\nendstream\nendobj\n');
+      const cont = `q ${anchoPt} 0 0 ${altoPt} 0 0 cm /Im0 Do Q`;
+      obj(n + 2, `<< /Length ${cont.length} >>\nstream\n${cont}\nendstream`);
+    });
+    const xref = largo, tot = offs.length;
+    let tabla = `xref\n0 ${tot}\n0000000000 65535 f \n`;
+    for (let i = 1; i < tot; i++) tabla += String(offs[i]).padStart(10, '0') + ' 00000 n \n';
+    addS(tabla + `trailer\n<< /Size ${tot} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
     const out = new Uint8Array(largo); let o = 0; for (const u of partes) { out.set(u, o); o += u.length; }
     return out;
   }
