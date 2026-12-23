@@ -49,7 +49,8 @@
     const ganados = fin.filter(h => h.res === 'G').length;
     const info0 = { tablas: fin.filter(h => h.res === 'E').length };
     const campeon = T.campeon(t) === e.id;
-    const arquero = fam === 'goles' && (s.pjArquero > 0 || j.arquero);
+    // Es arquero si está marcado con «A» en la plantilla o si atajó más de la mitad de los partidos. Tapar una vez no cambia su tarjeta.
+    const arquero = fam === 'goles' && !!(j.arquero || s.pjArquero * 2 > pj);
     const tarj = s.amarillas + s.rojas;
 
     let v;
@@ -87,7 +88,7 @@
       add('maquina', 'Máquina de goles', '10 goles en el torneo', '🚀', s.goles >= 10);
       add('pichichi', 'Bota de oro', 'Líder de goleadores', '👟', s.goles > 0 && s.goles === maxDe('goles'));
       add('asistidor', 'Asistidor', '3 asistencias', '🎯', s.asistencias >= 3);
-      if (arquero) {
+      if (arquero || s.invictas > 0) {
         add('muro', 'Muro', 'Una valla invicta', '🧤', s.invictas >= 1);
         add('candado', 'Candado', '3 vallas invictas', '🔒', s.invictas >= 3);
       }

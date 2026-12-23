@@ -126,7 +126,7 @@
 
   // ---------- Monitor en vivo (publicación en el servidor) ----------
   const MONITOR_URL = 'https://benkosb.github.io/pitazo-monitor/';
-  const VERSION = '3.5.0';
+  const VERSION = '3.5.1';
   const Nube = window.Nube;
   let tPub = null, pubEnCurso = false, pubPendiente = false;
   const estadoPub = { ok: null, txt: '', hora: 0 };
@@ -3064,7 +3064,7 @@
           render();
         });
         else if (a === 'azul') hojaJugador(p, eq, 'Azul · ' + nombreEq(eq), false, (jid) => { darAzul(p, eq, jid, 'directa'); render(); });
-        else if (a === 'roja') hojaJugador(p, eq, 'Roja · ' + nombreEq(eq), false, (jid) => { expulsar(p, eq, jid, 'directa'); render(); });
+        else if (a === 'roja') hojaJugador(p, eq, 'Roja · ' + nombreEq(eq), false, (jid) => { expulsar(p, eq, jid, 'directa'); render(); const e = p.eventos.filter(x => x.tipo === 'roja' && x.jugador === jid).pop(); if (jid && e) hojaTipoRoja(e, () => avisarExpulsion(p, eq, jid)); else avisarExpulsion(p, eq, jid); });
         else if (a === 'tm') {
           pausar(p);
           registrar(p, { tipo: 'tiempomuerto', equipo: eq });
@@ -3414,9 +3414,27 @@
     toast((motivo === 'dobleamarilla' ? 'Segunda amarilla: azul. ' : 'Tarjeta azul. ') + 'No vuelve a este partido; puede entrar otro jugador por él.', 4500);
   }
 
+  // La roja ya quedó anotada como directa; aquí se dice si fue por agresión (no vuelve a jugar en el torneo).
+  function hojaTipoRoja(e, alCerrar) {
+    abrirHoja(`<h3>¿Por qué fue la roja?</h3><p class="nota">${esc(nombreJug(e.jugador))} · ${esc(nombreEq(e.equipo))}</p>${chipsRoja(e.motivo)}
+      <button class="btn verde ancho" data-ok>Listo</button>`, (pn) => {
+      $$('[data-mr]', pn).forEach(b => { b.onclick = () => { e.motivo = b.dataset.mr; $$('[data-mr]', pn).forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); }); guardar(); render(); }; });
+      pn.querySelector('[data-ok]').onclick = () => { cerrarHoja(); alCerrar(); };
+    });
+  }
+  function chipsRoja(motivo, conDoble) {
+    const c = torneo().config, f = (n) => (n || 0) + (n === 1 ? ' fecha' : ' fechas');
+    const ops = [['directa', 'Roja directa · ' + f(c.fechasRojaDirecta)], ['torneo', 'Por agresión · fuera del torneo']];
+    if (conDoble) ops.unshift(['dobleamarilla', 'Doble amarilla · ' + f(c.fechasRoja)]);
+    return `<div class="chips" style="margin:8px 0 12px">${ops.map(([k, n]) => `<button class="chip ${motivo === k ? 'on' : ''}" aria-pressed="${motivo === k}" data-mr="${k}">${n}</button>`).join('')}</div>`;
+  }
+
   function expulsar(p, eq, jid, motivo) {
     registrar(p, { tipo: 'roja', equipo: eq, jugador: jid, motivo: motivo });
     vibrar(true);
+    if (motivo !== 'directa') avisarExpulsion(p, eq, jid);
+  }
+  function avisarExpulsion(p, eq, jid) {
     const arq = T.arqueroEnCancha(p, eq, Infinity);
     if (jid && arq === jid) setTimeout(() => toast('Expulsaron al arquero: registra el nuevo arquero.', 5000), 400);
     else if (torneo().config.minutosInferioridad > 0) toast(`${nombreEq(eq)} jugará ${torneo().config.minutosInferioridad} min con uno menos (o hasta que reciba gol).`, 4500);
@@ -3505,7 +3523,8 @@
     const enJuego = p.estado === 'envivo';
     const conAutor = ['gol', 'autogol', 'amarilla', 'azul', 'roja', 'falta', 'canasta', 'tejo'].indexOf(e.tipo) >= 0 && !e.wo;
     if (!conAutor && !enJuego) return;
-    const st = { autor: e.jugador || '', asis: e.asistencia || '' };
+    const st = { autor: e.jugador || '', asis: e.asistencia || '', motivo: e.motivo };
+    const esRoja = e.tipo === 'roja' && fam() === 'goles', eraDoble = e.motivo === 'dobleamarilla';
     const conAsis = e.tipo === 'gol' && e.modo !== 'penal' && e.modo !== 'doblepenal';
     const dibujar = (pn) => {
       const tmp = document.createElement('div'); tmp.innerHTML = textoEv(e);
@@ -3513,12 +3532,15 @@
         <p class="nota" style="margin:0 0 8px"><b>${esc(tmp.textContent.trim())}</b> · ${esc(nombreEq(e.equipo))}${e.rapido ? '' : ' · ' + esc(per(e.tiempo)) + ' ' + fmt(e.seg)}</p>
         ${conAutor ? `<div class="paso-t">¿De quién fue?</div><div id="cjA">${gridJugadores(e.equipo, st.autor, { sinNombre: 'Sin identificar' })}</div>
         ${conAsis ? `<div class="paso-t">Asistencia</div><div id="cjB">${gridJugadores(e.equipo, st.asis, { sinNombre: 'Sin asistencia', excluir: st.autor })}</div>` : ''}` : ''}
+        ${esRoja ? '<div class="paso-t">¿Por qué fue la roja?</div>' + chipsRoja(st.motivo, eraDoble) : ''}
         <div class="fila-btns"><button class="btn claro" data-no>Cancelar</button>${conAutor ? '<button class="btn verde" data-ok>Guardar</button>' : ''}</div>
         ${enJuego ? `<button class="btn rojo ancho" data-si style="margin-top:10px">${ICO.borrar} Borrar jugada</button>` : '<p class="nota">El marcador no cambia. Si la jugada no existió o fue del otro equipo, usa «Reabrir partido».</p>'}`;
       if (conAutor) {
         $$('#cjA [data-j]', pn).forEach(b => { b.onclick = () => { st.autor = b.dataset.j; if (st.asis === st.autor) st.asis = ''; dibujar(pn); }; });
         $$('#cjB [data-j]', pn).forEach(b => { b.onclick = () => { st.asis = b.dataset.j; dibujar(pn); }; });
+        $$('[data-mr]', pn).forEach(b => { b.onclick = () => { st.motivo = b.dataset.mr; dibujar(pn); }; });
         pn.querySelector('[data-ok]').onclick = () => {
+          if (esRoja && st.motivo) e.motivo = st.motivo;
           T.cambiarAutor(p, e.id, st.autor || null, conAsis ? (st.asis || null) : undefined, torneo().config.tarjetaAzul);
           for (const jid of [e.jugador, e.asistencia]) if (jid && p.convocados && Array.isArray(p.convocados[e.equipo]) && p.convocados[e.equipo].indexOf(jid) < 0) p.convocados[e.equipo].push(jid);
           guardar(true); cerrarHoja(); render(); toast('Jugada corregida: las estadísticas ya se actualizaron.');
@@ -3899,7 +3921,10 @@
         ${f === 'baloncesto' || f === 'tejo' || (f === 'voleibol' && t.deporte !== 'voleibol') ? `<div class="dos">${num('cPg', 'Puntos por ganar', c.puntos.g, 1, 5)}${num('cPp', 'Puntos por perder', c.puntos.p, 0, 3)}</div>` : ''}
         ${c.marcaSets === 'juegos' ? `<label class="campo">Cuando el juego va 40-40<select id="cDeuce">${[['estrella', 'Star Point: dos ventajas y punto decisivo'], ['oro', 'Punto de oro: decide el siguiente punto'], ['ventaja', 'Ventaja: hasta ganar por dos']].map(([k, n]) => `<option value="${k}" ${k === (c.puntoEstrella ? 'estrella' : c.puntoOro !== false ? 'oro' : 'ventaja') ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
           <label class="interruptor">Tercer set como súper tie-break a 10<input type="checkbox" id="cStb" ${c.superTiebreak ? 'checked' : ''}></label>` : ''}
-        ${f === 'goles' ? `<div class="dos">${num('cAma', 'Amarillas = 1 fecha (0 = no)', c.amarillasSuspension, 0, 10)}${num('cRoj', 'Fechas por roja', c.fechasRoja, 0, 5)}</div>
+        ${f === 'goles' ? `<div class="dos">${num('cAma', 'Amarillas = 1 fecha (0 = no)', c.amarillasSuspension, 0, 10)}${num('cRoj', 'Fechas por doble amarilla', c.fechasRoja, 0, 5)}</div>
+          ${num('cRojD', 'Fechas por roja directa', c.fechasRojaDirecta, 0, 10)}
+          <p class="nota">Si la roja es por agresión, márcalo al sacarla: el jugador queda fuera del torneo.</p>
+          ${c.formato !== 'eliminacion' ? `<label class="interruptor">Borrar las amarillas acumuladas al empezar la fase final<input type="checkbox" id="cBorA" ${c.borrarAmarillas !== false ? 'checked' : ''}></label>` : ''}
           <label class="interruptor">Usar tarjeta azul (sale y lo reemplaza otro)<input type="checkbox" id="cAzul" ${c.tarjetaAzul ? 'checked' : ''}></label>
           ${c.tarjetaAzul ? num('cAzS', 'Azules = 1 fecha (0 = no)', c.azulesSuspension, 0, 10) : ''}` : ''}
         ${t.deporte === 'badminton' ? `<div class="chips" style="margin-bottom:10px">${[[15, 21, '3 × 15 (BWF 2027)'], [21, 30, '3 × 21 (anterior)']].map(([n, tope, x]) => `<button class="chip ${c.puntosSet === n && c.tope === tope ? 'on' : ''}" data-bad="${n}|${tope}">${x}</button>`).join('')}</div>` : ''}
@@ -3992,6 +4017,8 @@
       if ($('#cCat')) { const v = $('#cCat').value.trim().slice(0, 40); if (v) c.categoria = v; else delete c.categoria; }
       if ($('#cRama')) { const v = $('#cRama').value; if (v) c.rama = v; else delete c.rama; }
       if ($('#cCierre')) { const v = $('#cCierre').value; if (/^\d{4}-\d{2}-\d{2}$/.test(v)) c.cierreInscripcion = v; else delete c.cierreInscripcion; }
+      if ($('#cRojD')) c.fechasRojaDirecta = entero('cRojD', 0, 10, 2);
+      if ($('#cBorA')) c.borrarAmarillas = $('#cBorA').checked;
       if ($('#cRoj')) c.fechasRoja = entero('cRoj', 0, 5, 1);
       if ($('#cPg')) c.puntos.g = entero('cPg', 1, 5, c.puntos.g);
       if ($('#cPe')) c.puntos.e = entero('cPe', 0, 3, c.puntos.e);

@@ -17,7 +17,9 @@
     rondas: 5,                // suizo: número de rondas
     participante: 'equipo',   // equipo | pareja | jugador
     amarillasSuspension: 3,   // cada N amarillas acumuladas = 1 fecha
-    fechasRoja: 1,
+    borrarAmarillas: true,    // al empezar la fase final se borran las amarillas acumuladas (las fechas pendientes se cumplen)
+    fechasRoja: 1,            // roja por doble amarilla
+    fechasRojaDirecta: 2,     // roja directa; por agresión sale del torneo
     tarjetaAzul: false,       // azul: sale del partido y lo puede reemplazar otro (fútbol de salón)
     azulesSuspension: 2,      // cada N azules acumuladas = 1 fecha
     jugadoresCancha: 0,       // titulares por equipo (0 = no se piden)

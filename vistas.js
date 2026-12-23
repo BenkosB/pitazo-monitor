@@ -261,19 +261,20 @@
         (lim ? `<p class="nota">Un jugador sale del partido al llegar a ${lim} faltas personales.</p>` : '');
     }
     if (sub === 'disciplina') {
+      const fechas = (n) => (n || 0) + (n === 1 ? ' fecha' : ' fechas');
       const susp = T.suspensiones(t);
-      const conSusp = (t.config.amarillasSuspension || 0) > 0 || (t.config.fechasRoja || 0) > 0;
+      const conSusp = (t.config.amarillasSuspension || 0) > 0 || (t.config.fechasRoja || 0) > 0 || (t.config.fechasRojaDirecta || 0) > 0;
       const l = js.filter(s => s.amarillas || s.azules || s.rojas || (f === 'goles' && s.faltas)).map(s => Object.assign({ fpj: s.rojas * 3 + (s.azules || 0) * 1.5 + s.amarillas }, s)).sort((a, b) => b.fpj - a.fpj || b.faltas - a.faltas);
       const cols = [['<span class="tarj a"></span>', s => s.amarillas], ['<span class="tarj r"></span>', s => s.rojas]];
       if (t.config.tarjetaAzul) cols.splice(1, 0, ['<span class="tarj z"></span>', s => s.azules || 0]);
       if (f === 'goles') cols.push(['Faltas', s => s.faltas]);
-      if (conSusp) cols.push(['', s => susp[s.id] && susp[s.id].pendientes > 0 ? '<span class="etq">Suspendido</span>' : (susp[s.id] && susp[s.id].amarillasAcum && t.config.amarillasSuspension ? `${susp[s.id].amarillasAcum}/${t.config.amarillasSuspension}` : '')]);
+      if (conSusp) cols.push(['', s => susp[s.id] && susp[s.id].pendientes > 0 ? `<span class="etq">${susp[s.id].expulsado ? 'Fuera del torneo' : 'Suspendido' + (susp[s.id].pendientes > 1 ? ' · ' + susp[s.id].pendientes + ' fechas' : '')}</span>` : (susp[s.id] && susp[s.id].amarillasAcum && t.config.amarillasSuspension ? `${susp[s.id].amarillasAcum}/${t.config.amarillasSuspension}` : '')]);
       let h = ranking(ctx, l, 'fpj', cols);
       const tb = T.tabla(t).slice().sort((a, b) => a.fp - b.fp || a.fa - b.fa);
       h = `<div class="seccion">Juego limpio por equipo</div><div class="tabla-wrap"><table class="t"><thead><tr><th>#</th><th class="izq">Equipo</th><th><span class="tarj a"></span></th>${t.config.tarjetaAzul ? '<th><span class="tarj z"></span></th>' : ''}<th><span class="tarj r"></span></th><th>Faltas</th><th>Pts</th></tr></thead><tbody>${tb.map((x, i) => `<tr><td class="pos">${i + 1}</td><td class="izq"><div class="eqc">${ctx.escudo(x.eq, 20)}<span>${esc(ctx.nombreEq(x.eq))}</span></div></td><td>${x.am}</td>${t.config.tarjetaAzul ? `<td>${x.az}</td>` : ''}<td>${x.ro}</td><td>${x.fa}</td><td class="pts">${String(x.fp).replace('.', ',')}</td></tr>`).join('')}</tbody></table></div>
         <p class="nota">Pts de juego limpio: amarilla 1, ${t.config.tarjetaAzul ? 'azul 1,5, ' : ''}roja 3 (menos es mejor).</p>
         <div class="seccion">Jugadores</div>` + h;
-      if (conSusp) h += `<p class="nota">Suspensión: roja = ${t.config.fechasRoja} fecha; ${t.config.tarjetaAzul && t.config.azulesSuspension ? 'cada ' + t.config.azulesSuspension + ' azules = 1 fecha; ' : ''}cada ${t.config.amarillasSuspension} amarillas = 1 fecha.</p>`;
+      if (conSusp) h += `<p class="nota">Suspensión: ${f === 'goles' ? `${t.config.tarjetaAzul ? '' : `doble amarilla = ${fechas(t.config.fechasRoja)}; `}roja directa = ${fechas(t.config.fechasRojaDirecta)}; expulsado por agresión = fuera del torneo` : `roja = ${fechas(t.config.fechasRoja)}`}; ${t.config.tarjetaAzul && t.config.azulesSuspension ? 'cada ' + t.config.azulesSuspension + ' azules = 1 fecha; ' : ''}${t.config.amarillasSuspension ? `cada ${t.config.amarillasSuspension} amarillas = 1 fecha` : 'las amarillas no suspenden'}.${t.config.borrarAmarillas !== false && t.config.amarillasSuspension && t.config.formato !== 'eliminacion' ? ' Al empezar la fase final se borran las amarillas acumuladas; las suspensiones pendientes se cumplen.' : ''}</p>`;
       return h;
     }
     if (sub === 'figuras') {
@@ -342,7 +343,7 @@
       case 'falta': return `Falta ${e.jugador ? nj(e.jugador) : ''}`;
       case 'amarilla': return `Amarilla ${nj(e.jugador)}`;
       case 'azul': return `<b>Azul</b> ${nj(e.jugador)}${e.motivo === 'dobleamarilla' ? '<small>Doble amarilla</small>' : ''}`;
-      case 'roja': return `<b>Roja</b> ${nj(e.jugador)}${e.motivo === 'dobleamarilla' ? '<small>Doble amarilla</small>' : ''}`;
+      case 'roja': return `<b>Roja</b> ${nj(e.jugador)}${{ dobleamarilla: ' <small>Doble amarilla</small>', directa: ' <small>Directa</small>', torneo: ' <small>Expulsado del torneo</small>' }[e.motivo] || ''}`;
       case 'tiempomuerto': return 'Tiempo muerto';
       case 'cambio': return `<b>Cambio</b> entra ${nj(e.jugador)}<small>Sale ${nj(e.sale)}</small>`;
       case 'cambioarquero': return `Arquero: ${nj(e.jugador)}`;

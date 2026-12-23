@@ -6,7 +6,7 @@
   const T = window.Torneo, ES = window.Escudos, Nube = window.Nube, V = window.Vistas, DP = window.Deportes, TJ = window.Tarjeta, Envivo = window.Envivo, QR = window.qrcode;
   const Cap = window.Capacitor;
   const nativo = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
-  const VERSION = '3.4.0';
+  const VERSION = '3.4.1';
   const AppP = nativo && Cap.Plugins ? Cap.Plugins.App : null;
   const Share = nativo && Cap.Plugins ? Cap.Plugins.Share : null;
   const FS = nativo && Cap.Plugins ? Cap.Plugins.Filesystem : null;
@@ -844,7 +844,7 @@
       ${indiv && jug.length ? `<button class="btn naranja ancho" data-jug="${esc(jug[0].id)}">Ver su tarjeta</button>` : `
       <div class="seccion">${DP.etiquetas(t).modo === 'pareja' ? 'Integrantes' : 'Plantilla'}</div>
       <div class="tabla-wrap"><table class="t"><thead><tr><th>#</th><th class="izq">Jugador</th>${cols.map(c => `<th>${c[0]}</th>`).join('')}${tarj ? '<th><span class="tarj a"></span></th><th><span class="tarj r"></span></th>' : ''}</tr></thead><tbody>
-        ${jug.map(j => { const s = js[j.id] || {}; return `<tr class="fila-jug" data-jug="${esc(j.id)}"><td class="pos">${j.numero == null ? '' : esc(j.numero)}</td><td class="izq"><span class="avatar" data-av="${esc(j.id)}">${fotoSrc(j.id) ? `<img src="${esc(fotoSrc(j.id))}" alt="">` : ''}</span>${esc(j.nombre)}${j.arquero && fm === 'goles' ? ' <span class="etq az">Arquero</span>' : ''}${susp[j.id] && susp[j.id].pendientes > 0 ? ' <span class="etq">Suspendido</span>' : ''}</td>${cols.map((c, i) => `<td class="${i ? '' : 'pts'}">${s[c[1]] || 0}</td>`).join('')}${tarj ? `<td>${s.amarillas || 0}</td><td>${s.rojas || 0}</td>` : ''}</tr>`; }).join('') || '<tr><td colspan="6">Sin jugadores inscritos.</td></tr>'}
+        ${jug.map(j => { const s = js[j.id] || {}; return `<tr class="fila-jug" data-jug="${esc(j.id)}"><td class="pos">${j.numero == null ? '' : esc(j.numero)}</td><td class="izq"><span class="avatar" data-av="${esc(j.id)}">${fotoSrc(j.id) ? `<img src="${esc(fotoSrc(j.id))}" alt="">` : ''}</span>${esc(j.nombre)}${j.arquero && fm === 'goles' ? ' <span class="etq az">Arquero</span>' : ''}${susp[j.id] && susp[j.id].pendientes > 0 ? ` <span class="etq">${susp[j.id].expulsado ? 'Fuera del torneo' : 'Suspendido'}</span>` : ''}</td>${cols.map((c, i) => `<td class="${i ? '' : 'pts'}">${s[c[1]] || 0}</td>`).join('')}${tarj ? `<td>${s.amarillas || 0}</td><td>${s.rojas || 0}</td>` : ''}</tr>`; }).join('') || '<tr><td colspan="6">Sin jugadores inscritos.</td></tr>'}
       </tbody></table></div>
       ${jug.length ? '<p class="nota">Toca un jugador para ver su tarjeta, sus logros y sus partidos.</p>' : ''}`}
       ${ps.length ? '<div class="seccion">Partidos</div>' + ps.map(tarjetaPartido).join('') : ''}`;

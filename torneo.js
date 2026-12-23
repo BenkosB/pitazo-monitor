@@ -719,25 +719,36 @@
     return t.partidos.filter(p => p.local === eq || p.visita === eq);
   }
 
-  // Suspensiones: roja = N fechas; cada X amarillas acumuladas = 1 fecha.
+  // Suspensiones: roja por doble amarilla o directa = N fechas cada una; por agresión (motivo «torneo») no vuelve a jugar;
+  // cada X amarillas acumuladas = 1 fecha.
   // Las amarillas de un partido donde el jugador terminó expulsado no se acumulan.
+  // Al empezar la fase final se borran las amarillas acumuladas; una fecha de suspensión ya ganada sí se cumple.
   function suspensiones(t) {
     const cfg = t.config;
     const res = {};
+    const borrar = cfg.borrarAmarillas !== false && ligaTerminada(t) && t.partidos.some(p => p.fase !== 'liga');
     for (const eq of t.equipos) {
       const jugados = partidosDelEquipo(t, eq.id).filter(p => p.estado === 'finalizado')
         .sort((a, b) => (a.fin || 0) - (b.fin || 0));
       for (const j of (eq.jugadores || [])) {
         const r = { pendientes: 0, cumplidas: [], amarillasAcum: 0, motivo: '' };
-        let azulesAcum = 0;
+        let azulesAcum = 0, enLiga = borrar;
         for (const p of jugados) {
+          if (enLiga && p.fase !== 'liga') { r.amarillasAcum = 0; enLiga = false; }
           // FIFA, art. 66: en un W.O. la fecha se cumple solo si el equipo del suspendido no fue el responsable.
           if (r.pendientes > 0 && !(p.wo && ausenteWO(p, eq.id))) { r.pendientes--; r.cumplidas.push(p.id); }
           const ev = p.eventos.filter(e => e.jugador === j.id);
-          const rojas = ev.filter(e => e.tipo === 'roja').length;
+          const rojas = ev.filter(e => e.tipo === 'roja');
           const azules = ev.filter(e => e.tipo === 'azul').length;
           const amar = ev.filter(e => e.tipo === 'amarilla').length;
-          if (rojas) { r.pendientes += (cfg.fechasRoja || 0) * rojas; r.motivo = 'tarjeta roja'; }
+          if (rojas.length) {
+            for (const e of rojas) {
+              const dir = e.motivo === 'directa';
+              r.pendientes += (dir ? cfg.fechasRojaDirecta : cfg.fechasRoja) || 0;
+              r.motivo = dir ? 'roja directa' : e.motivo === 'dobleamarilla' ? 'doble amarilla' : 'tarjeta roja';
+              if (e.motivo === 'torneo') r.expulsado = true;
+            }
+          }
           else if (azules) { // vale la tarjeta más grave del partido: las amarillas de ese día no se acumulan
             azulesAcum += azules;
             while (cfg.azulesSuspension > 0 && azulesAcum >= cfg.azulesSuspension) {
@@ -753,6 +764,8 @@
             }
           }
         }
+        if (enLiga) r.amarillasAcum = 0; // la fase final ya está armada, pero este equipo no la ha empezado
+        if (r.expulsado) { r.pendientes = 99; r.motivo = 'expulsado del torneo'; }
         if (azulesAcum) r.azulesAcum = azulesAcum;
         res[j.id] = r;
       }
@@ -768,7 +781,10 @@
       const eq = t.equipos.find(e => e.id === eqId);
       if (!eq) continue;
       for (const j of (eq.jugadores || [])) {
-        if (s[j.id] && s[j.id].pendientes > 0) out.push({ jugador: j, equipo: eq, motivo: s[j.id].motivo });
+        if (s[j.id] && s[j.id].pendientes > 0) {
+          const r = s[j.id];
+          out.push({ jugador: j, equipo: eq, motivo: r.motivo + (!r.expulsado && r.pendientes > 1 ? ' · le faltan ' + r.pendientes + ' fechas' : '') });
+        }
       }
     }
     return out;
